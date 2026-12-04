@@ -1,0 +1,254 @@
+import { useState } from 'react'
+import type { FormEvent, ReactNode } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
+import { LogIn, LogOut, Plus, Sparkles, UserPlus } from 'lucide-react'
+import type { AppState, Brand, BrandInput } from '../../server/types.ts'
+import { ApiError, request, saveBrandId } from '../lib.ts'
+import { Field } from '../ui.tsx'
+import { BRAND_COLORS, ColorPicker, TimeZoneSelect } from './Settings.tsx'
+import './Auth.css'
+
+// 로그인 전 화면 세 가지(로그인, 첫 관리자 만들기, 첫 브랜드 만들기).
+// 브랜드를 고르기 전에 쓰이므로 useBrand()를 쓰지 않는다.
+
+function AuthCard({ title, sub, children, foot }: { title: string; sub: ReactNode; children: ReactNode; foot?: ReactNode }) {
+  return (
+    <div className="gate auth-gate">
+      <div className="card auth-card">
+        <div className="auth-logo">
+          <img src="/favicon.svg" width={30} height={30} alt="" />
+          올림
+        </div>
+        <h1 className="auth-title">{title}</h1>
+        <p className="auth-sub">{sub}</p>
+        {children}
+      </div>
+      {foot && <div className="auth-foot">{foot}</div>}
+    </div>
+  )
+}
+
+/** 요청을 보내고, 성공하면 앱 상태를 새로 불러온다. 실패하면 이유를 폼 안에 보여 준다. */
+function useSubmit() {
+  const client = useQueryClient()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const run = async (task: () => Promise<unknown>, fallback: string) => {
+    setBusy(true)
+    setError('')
+    try {
+      await task()
+      await client.invalidateQueries()
+    } catch (caught) {
+      setError(caught instanceof ApiError ? caught.message : fallback)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return { busy, error, setError, run }
+}
+
+export function Login({ state }: { state: AppState }) {
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const { busy, error, run } = useSubmit()
+  const demo = state.demoLogin
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault()
+    void run(() => request('POST', '/login', { email: email.trim(), password }), '로그인하지 못했습니다.')
+  }
+
+  return (
+    <AuthCard title="로그인" sub="여러 소셜 계정의 예약·분석·인박스를 한곳에서 관리합니다.">
+      {demo && (
+        <div className="auth-demo">
+          <div className="row strong">
+            <Sparkles size={16} /> 체험 모드입니다
+          </div>
+          <p className="small">가상 데이터로 모든 기능을 둘러볼 수 있습니다. 아래 체험 계정으로 로그인해 보세요.</p>
+          <dl className="auth-cred">
+            <dt>이메일</dt>
+            <dd className="mono">{demo.email}</dd>
+            <dt>비밀번호</dt>
+            <dd className="mono">{demo.password}</dd>
+          </dl>
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => {
+              setEmail(demo.email)
+              setPassword(demo.password)
+            }}
+          >
+            체험 계정으로 채우기
+          </button>
+        </div>
+      )}
+      <form className="auth-form" onSubmit={submit}>
+        <Field label="이메일" htmlFor="auth-email">
+          <input
+            id="auth-email"
+            className="input"
+            type="email"
+            autoComplete="username"
+            required
+            value={email}
+            onChange={(event) => setEmail(event.target.value)}
+          />
+        </Field>
+        <Field label="비밀번호" htmlFor="auth-password">
+          <input
+            id="auth-password"
+            className="input"
+            type="password"
+            autoComplete="current-password"
+            required
+            value={password}
+            onChange={(event) => setPassword(event.target.value)}
+          />
+        </Field>
+        {error && <p className="field-error auth-error" role="alert">{error}</p>}
+        <button className="btn btn-primary auth-submit" disabled={busy}>
+          <LogIn size={16} /> {busy ? '확인 중…' : '로그인'}
+        </button>
+      </form>
+    </AuthCard>
+  )
+}
+
+export function Setup() {
+  const [form, setForm] = useState({ name: '', email: '', password: '', confirm: '' })
+  const { busy, error, setError, run } = useSubmit()
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault()
+    if (!form.name.trim()) return setError('이름을 적어 주세요.')
+    if (form.password.length < 8) return setError('비밀번호는 8자 이상으로 정해 주세요.')
+    if (form.password !== form.confirm) return setError('비밀번호 확인이 일치하지 않습니다.')
+    void run(
+      () => request('POST', '/setup', { name: form.name.trim(), email: form.email.trim(), password: form.password }),
+      '계정을 만들지 못했습니다.',
+    )
+  }
+
+  return (
+    <AuthCard title="처음 오셨군요" sub="올림을 관리할 첫 관리자 계정을 만들어 주세요. 이 계정으로 로그인하게 됩니다.">
+      <form className="auth-form" onSubmit={submit}>
+        <Field label="이름" htmlFor="setup-name">
+          <input
+            id="setup-name"
+            className="input"
+            autoComplete="name"
+            required
+            value={form.name}
+            onChange={(event) => setForm({ ...form, name: event.target.value })}
+          />
+        </Field>
+        <Field label="이메일" htmlFor="setup-email" hint="로그인할 때 씁니다.">
+          <input
+            id="setup-email"
+            className="input"
+            type="email"
+            autoComplete="username"
+            required
+            value={form.email}
+            onChange={(event) => setForm({ ...form, email: event.target.value })}
+          />
+        </Field>
+        <Field label="비밀번호" htmlFor="setup-password" hint="8자 이상으로 정해 주세요.">
+          <input
+            id="setup-password"
+            className="input"
+            type="password"
+            autoComplete="new-password"
+            required
+            value={form.password}
+            onChange={(event) => setForm({ ...form, password: event.target.value })}
+          />
+        </Field>
+        <Field label="비밀번호 확인" htmlFor="setup-confirm">
+          <input
+            id="setup-confirm"
+            className="input"
+            type="password"
+            autoComplete="new-password"
+            required
+            value={form.confirm}
+            onChange={(event) => setForm({ ...form, confirm: event.target.value })}
+          />
+        </Field>
+        {error && <p className="field-error auth-error" role="alert">{error}</p>}
+        <button className="btn btn-primary auth-submit" disabled={busy}>
+          <UserPlus size={16} /> {busy ? '만드는 중…' : '관리자 계정 만들기'}
+        </button>
+      </form>
+    </AuthCard>
+  )
+}
+
+export function FirstBrand() {
+  const [form, setForm] = useState<BrandInput>({ name: '', color: BRAND_COLORS[0], timezone: 'Asia/Seoul', description: '', voice: '' })
+  const { busy, error, setError, run } = useSubmit()
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault()
+    if (!form.name.trim()) return setError('브랜드 이름을 적어 주세요.')
+    void run(async () => {
+      const brand = await request<Brand>('POST', '/brands', { ...form, name: form.name.trim() })
+      saveBrandId(brand.id)
+    }, '브랜드를 만들지 못했습니다.')
+  }
+
+  const logout = async () => {
+    await request('POST', '/logout').catch(() => null)
+    window.location.href = '/'
+  }
+
+  return (
+    <AuthCard
+      title="첫 브랜드 만들기"
+      sub="브랜드는 소셜 계정을 묶는 단위입니다. 가게·회사·고객사마다 하나씩 만들면 지표와 게시물을 따로 관리할 수 있습니다."
+      foot={
+        <button className="btn btn-ghost btn-sm" onClick={logout}>
+          <LogOut size={14} /> 로그아웃
+        </button>
+      }
+    >
+      <form className="auth-form" onSubmit={submit}>
+        <Field label="브랜드 이름" htmlFor="brand-name">
+          <input
+            id="brand-name"
+            className="input"
+            required
+            maxLength={60}
+            placeholder="예: 카페 모카모카"
+            value={form.name}
+            onChange={(event) => setForm({ ...form, name: event.target.value })}
+          />
+        </Field>
+        <Field label="브랜드 색" hint="메뉴와 리포트에서 브랜드를 구분하는 색입니다.">
+          <ColorPicker value={form.color} onChange={(color) => setForm({ ...form, color })} />
+        </Field>
+        <Field label="시간대" htmlFor="brand-tz" hint="예약 시각과 날짜별 집계의 기준입니다.">
+          <TimeZoneSelect id="brand-tz" value={form.timezone} onChange={(timezone) => setForm({ ...form, timezone })} />
+        </Field>
+        <Field label="설명 (선택)" htmlFor="brand-desc" hint="AI가 글을 쓸 때 참고합니다.">
+          <textarea
+            id="brand-desc"
+            className="textarea"
+            style={{ minHeight: 80 }}
+            maxLength={500}
+            placeholder="예: 성수동의 스페셜티 커피 전문점"
+            value={form.description}
+            onChange={(event) => setForm({ ...form, description: event.target.value })}
+          />
+        </Field>
+        {error && <p className="field-error auth-error" role="alert">{error}</p>}
+        <button className="btn btn-primary auth-submit" disabled={busy}>
+          <Plus size={16} /> {busy ? '만드는 중…' : '브랜드 만들고 시작하기'}
+        </button>
+      </form>
+    </AuthCard>
+  )
+}

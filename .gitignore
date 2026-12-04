@@ -1,0 +1,60 @@
+# 의존성·빌드 결과
+node_modules/
+dist/
+*.tsbuildinfo
+.vite/
+coverage/
+
+# 실행 데이터: DB, 업로드 파일(media), 암호화 열쇠(secret.key)가 모두 data/ 안에 생긴다
+data/
+*.db
+*.db-journal
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+/media/
+/uploads/
+
+# 비밀값: 환경 변수 파일, 열쇠·인증서, 자격 증명, MCP 연결 설정(API 키가 들어감)
+.env
+.env.*
+!.env.example
+secret.key
+*.key
+*.pem
+*.p12
+*.pfx
+credentials*.json
+.npmrc
+.mcp.json
+claude_desktop_config.json
+cookies*.txt
+ck.txt
+
+# 로그
+*.log
+logs/
+
+# 백업·임시 파일
+*.bak
+*.backup
+*.old
+*.orig
+*.tmp
+*.swp
+*~
+backup/
+backups/
+*.zip
+*.7z
+
+# 개인 도구 설정
+.claude/settings.local.json
+.vscode/
+.idea/
+
+# 운영체제가 만드는 파일
+.DS_Store
+Thumbs.db
+desktop.ini

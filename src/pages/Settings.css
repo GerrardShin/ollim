@@ -1,0 +1,83 @@
+/* 설정 */
+
+.st-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 16px;
+}
+
+.st-short {
+  min-height: 84px;
+}
+
+.st-colors {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.st-swatch {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 2px solid transparent;
+  border-radius: 8px;
+  color: #ffffff;
+}
+
+.st-swatch[aria-checked='true'] {
+  box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--text);
+}
+
+.st-custom {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  overflow: hidden;
+  border: 1px dashed var(--border-strong);
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.st-custom input {
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+.st-facts {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 10px 20px;
+  margin: 0;
+  font-size: 14px;
+}
+
+.st-facts dt {
+  color: var(--text-2);
+  font-size: 13px;
+}
+
+.st-facts dd {
+  margin: 0;
+}
+
+.st-danger {
+  border-color: var(--critical-soft);
+}
+
+@media (max-width: 1000px) {
+  .st-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

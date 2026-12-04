@@ -1,0 +1,83 @@
+/* 경쟁사 화면 전용 스타일(접두사 cmp-) */
+
+.cmp-notice {
+  margin-bottom: 16px;
+}
+
+.cmp-table-head {
+  padding: 18px 20px 6px;
+}
+
+.cmp-table .table th:first-child,
+.cmp-table .table td:first-child {
+  padding-left: 20px;
+}
+
+.cmp-table .table th:last-child,
+.cmp-table .table td:last-child {
+  padding-right: 20px;
+}
+
+.cmp-mine td {
+  background: var(--accent-soft);
+}
+
+.cmp-who {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 220px;
+}
+
+.cmp-who .who {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.3;
+}
+
+.cmp-sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.cmp-sort:hover {
+  color: var(--text);
+}
+
+.cmp-table-foot {
+  margin: 4px 20px 18px;
+}
+
+.cmp-post {
+  align-items: flex-start;
+}
+
+.cmp-post-metric {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: flex-end;
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+.cmp-post-metric strong {
+  color: var(--text);
+  font-size: 15px;
+}
+
+.cmp-error {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 2px;
+  color: var(--critical-text);
+}

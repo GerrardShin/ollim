@@ -1,0 +1,44 @@
+{
+  "name": "ollim",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "여러 소셜 계정의 게시 예약·분석·경쟁사·인박스·리포트를 한곳에서 관리하고 AI(MCP)로도 다루는 서비스",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev:server": "node --disable-warning=ExperimentalWarning --watch server/index.ts --demo",
+    "dev:web": "vite",
+    "build": "tsc --noEmit && vite build",
+    "typecheck": "tsc --noEmit",
+    "typecheck:web": "tsc --noEmit -p tsconfig.web.json",
+    "start": "node --disable-warning=ExperimentalWarning server/index.ts",
+    "demo": "node --disable-warning=ExperimentalWarning server/index.ts --demo",
+    "mcp": "node --disable-warning=ExperimentalWarning server/mcp-stdio.ts",
+    "mcp:demo": "node --disable-warning=ExperimentalWarning server/mcp-stdio.ts --demo",
+    "test": "node --disable-warning=ExperimentalWarning --test \"tests/*.test.ts\""
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.16.0",
+    "@hono/node-server": "^2.1.11",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@tanstack/react-query": "^5.108.4",
+    "hono": "^4.13.23",
+    "lucide-react": "^1.87.0",
+    "pretendard": "^1.3.9",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-router-dom": "^7.18.7",
+    "simple-icons": "^16.39.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.4",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.1"
+  }
+}

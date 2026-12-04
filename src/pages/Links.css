@@ -1,0 +1,220 @@
+/* 스마트 링크 */
+
+.lk-url {
+  max-width: 320px;
+  overflow: hidden;
+  color: var(--text-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lk-create {
+  max-width: 640px;
+}
+
+.lk-create-form {
+  max-width: 420px;
+  margin: 0 auto;
+}
+
+.lk-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  align-items: start;
+  gap: 16px;
+}
+
+.lk-items {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.lk-item {
+  display: grid;
+  grid-template-columns: auto minmax(0, 0.8fr) minmax(0, 1.4fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+
+.lk-item.off {
+  background: var(--surface-2);
+}
+
+.lk-item.off .input {
+  color: var(--text-3);
+}
+
+.lk-move {
+  display: flex;
+  flex-direction: column;
+}
+
+.lk-move .btn {
+  height: 22px;
+}
+
+.lk-item-tools {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.lk-clicks {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 64px;
+  justify-content: flex-end;
+  margin-right: 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+.lk-problems {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13px;
+}
+
+.lk-preview {
+  position: sticky;
+  top: 20px;
+}
+
+.lk-phone {
+  width: 300px;
+  height: 600px;
+  margin: 0 auto;
+  overflow: hidden;
+  border: 10px solid #1d1d1f;
+  border-radius: 40px;
+  box-shadow: var(--shadow-md);
+}
+
+.lk-screen {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  height: 100%;
+  padding: 36px 18px 18px;
+  overflow-y: auto;
+  text-align: center;
+}
+
+.lk-screen.light {
+  background: #f6f6f8;
+  color: #191919;
+}
+
+.lk-screen.dark {
+  background: #111111;
+  color: #f2f2f2;
+}
+
+.lk-avatar {
+  width: 76px;
+  height: 76px;
+  flex: none;
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+.lk-initial {
+  display: grid;
+  place-items: center;
+  background: rgba(127, 127, 127, 0.25);
+  font-size: 30px;
+  font-weight: 800;
+}
+
+.lk-title {
+  font-size: 17px;
+}
+
+.lk-bio {
+  font-size: 13px;
+  line-height: 1.5;
+  opacity: 0.85;
+  white-space: pre-wrap;
+}
+
+.lk-buttons {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  margin-top: 8px;
+}
+
+.lk-btn {
+  display: block;
+  width: 100%;
+  padding: 12px 14px;
+  border-radius: 12px;
+  font-size: 14px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.lk-screen.light .lk-btn {
+  border: 1px solid rgba(0, 0, 0, 0.1);
+  background: #ffffff;
+}
+
+.lk-screen.dark .lk-btn {
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: #1f1f1f;
+}
+
+.lk-screen.brand .lk-btn {
+  border: 1px solid rgba(255, 255, 255, 0.4);
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.lk-screen.brand.light-ink .lk-btn {
+  border-color: rgba(0, 0, 0, 0.18);
+  background: rgba(255, 255, 255, 0.55);
+}
+
+.lk-made {
+  margin-top: auto;
+  padding-top: 16px;
+  font-size: 11px;
+  opacity: 0.6;
+}
+
+.lk-stats {
+  margin-top: 28px;
+}
+
+.lk-section-title {
+  margin-bottom: 12px;
+  font-size: 17px;
+  font-weight: 700;
+}
+
+@media (max-width: 1100px) {
+  .lk-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .lk-preview {
+    position: static;
+  }
+}
+
+@media (max-width: 700px) {
+  .lk-item {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .lk-item-tools {
+    grid-column: 1 / -1;
+    justify-content: flex-end;
+  }
+}

@@ -1,0 +1,147 @@
+/* AI · MCP */
+
+.ai-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+  align-items: start;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.ai-uses {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding-left: 18px;
+  color: var(--text-2);
+  font-size: 13px;
+}
+
+.ai-uses strong {
+  margin-right: 6px;
+  color: var(--text);
+}
+
+.ai-facts {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px 16px;
+  margin: 0;
+  font-size: 13px;
+}
+
+.ai-facts dt {
+  color: var(--text-2);
+}
+
+.ai-facts dd {
+  margin: 0;
+}
+
+.ai-pair {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ai-pair code.code-block {
+  display: block;
+}
+
+.ai-tools {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 8px;
+}
+
+.ai-tool {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.ai-scope {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.ai-scope + .ai-scope {
+  margin-top: 8px;
+}
+
+.ai-scope.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.ai-scope input {
+  margin-top: 3px;
+  accent-color: var(--accent);
+}
+
+.ai-scope > span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ai-examples {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ai-examples li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+}
+
+.ai-examples li:last-child {
+  border-bottom: 0;
+}
+
+.ai-activity {
+  display: flex;
+  flex-direction: column;
+  max-height: 420px;
+  overflow-y: auto;
+}
+
+.ai-activity-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.ai-activity-row:last-child {
+  border-bottom: 0;
+}
+
+.ai-when {
+  flex: none;
+  width: 64px;
+  padding-top: 3px;
+}
+
+@media (max-width: 1100px) {
+  .ai-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

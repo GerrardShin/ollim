@@ -1,0 +1,91 @@
+/* 로그인 전 화면(로그인·첫 관리자·첫 브랜드) */
+
+.auth-gate {
+  align-content: center;
+  gap: 12px;
+  background:
+    radial-gradient(1200px 500px at 50% -10%, var(--accent-soft), transparent 70%),
+    var(--bg);
+}
+
+.auth-card {
+  width: 100%;
+  max-width: 420px;
+  padding: 28px;
+  box-shadow: var(--shadow-md);
+}
+
+.auth-logo {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 18px;
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+.auth-title {
+  font-size: 20px;
+  font-weight: 750;
+  letter-spacing: -0.02em;
+}
+
+.auth-sub {
+  margin: 6px 0 20px;
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.auth-form .field + .field {
+  margin-top: 14px;
+}
+
+.auth-error {
+  margin-top: 12px;
+}
+
+.auth-submit {
+  width: 100%;
+  height: 42px;
+  margin-top: 20px;
+}
+
+.auth-demo {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  margin-bottom: 20px;
+  padding: 14px;
+  border-radius: var(--radius-sm);
+  background: var(--warning-soft);
+  color: var(--warning-text);
+}
+
+.auth-demo p {
+  color: var(--text);
+}
+
+.auth-cred {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px 12px;
+  margin: 0;
+  color: var(--text);
+  font-size: 13px;
+}
+
+.auth-cred dt {
+  color: var(--text-2);
+}
+
+.auth-cred dd {
+  margin: 0;
+}
+
+.auth-foot {
+  display: flex;
+  justify-content: center;
+}

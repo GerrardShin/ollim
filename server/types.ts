@@ -1,0 +1,584 @@
+// 서버 API가 주고받는 모양. 화면(src)은 이 파일을 `import type`으로만 가져다 쓴다.
+//
+// ─ 엔드포인트 목록 (모두 /api 아래, 로그인 쿠키 필요. 표시가 없으면 JSON) ─
+// GET    /state                              → AppState (로그인 없이 호출 가능)
+// POST   /setup {name,email,password}        첫 관리자 계정 만들기
+// POST   /login {email,password} · POST /logout · POST /me/password {current,next}
+//
+// GET    /brands                             → Brand[]
+// POST   /brands  BrandInput                 → Brand
+// PATCH  /brands/:id  Partial<BrandInput>    → Brand
+// DELETE /brands/:id
+//
+// POST   /brands/:id/accounts  AccountInput  → AccountSummary
+// PATCH  /accounts/:id {status:'ok'|'paused'} → AccountSummary
+// POST   /accounts/:id/sync                  → AccountSummary   (지금 지표 가져오기)
+// DELETE /accounts/:id
+//
+// GET    /brands/:id/overview?from&to        → BrandOverview
+// GET    /accounts/:id/analytics?from&to     → AccountAnalytics
+// GET    /brands/:id/posts?from&to&account&sort&kind&q&limit&offset → PostList
+//
+// GET    /brands/:id/planned?from&to&status  → PlannedPost[]   (from·to는 날짜, 상태는 쉼표로 여러 개)
+// POST   /brands/:id/planned  PlannedPostInput → SaveResult
+// POST   /brands/:id/planned/validate  PlannedPostInput → ValidationIssue[]
+// PATCH  /planned/:id  PlannedPostInput      → SaveResult
+// POST   /planned/:id/publish                → PlannedPost     (즉시 게시)
+// POST   /planned/:id/duplicate              → PlannedPost     (초안으로 복제)
+// DELETE /planned/:id
+// POST   /media  (multipart: file)           → MediaItem       (이미지·영상 올리기, 최대 50MB)
+//
+// GET    /brands/:id/competitors?network&from&to → CompetitorComparison
+// POST   /brands/:id/competitors {network,handle} → Competitor
+// POST   /competitors/:id/sync               → Competitor
+// DELETE /competitors/:id
+//
+// GET    /brands/:id/inbox?status&account&kind&limit → InboxList  (counts는 limit과 상관없이 전체 개수)
+// POST   /inbox/:id/reply {text}             → InboxItem
+// POST   /inbox/mark {ids:number[], status}  → { updated: number }
+//
+// GET    /brands/:id/link-page               → LinkPage | null
+// PUT    /brands/:id/link-page  LinkPageInput → LinkPage
+// GET    /brands/:id/link-page/stats?from&to → LinkStats
+//
+// GET    /brands/:id/reports                 → ReportSummary[]
+// POST   /brands/:id/reports  ReportInput    → ReportSummary
+// GET    /reports/:id                        → ReportData
+// DELETE /reports/:id
+//
+// GET    /ai/status                          → AiStatus
+// PUT    /ai/key {apiKey} · DELETE /ai/key   Claude API 키 저장·삭제
+// POST   /ai/compose  ComposeRequest         → ComposeResult
+// POST   /ai/improve  ImproveRequest         → { text: string }
+// POST   /ai/insights {brand_id,from,to}     → InsightResult
+// POST   /ai/reply {inbox_id}                → { text: string }
+//
+// GET    /keys                               → ApiKeyRow[]
+// POST   /keys {name, scope}                 → ApiKeyRow & { key: string }  (평문 키는 이때 한 번만)
+// DELETE /keys/:id
+// GET    /mcp-info                           → McpInfo
+// GET    /activity?limit                     → ActivityRow[]
+//
+// 오류 응답은 { error: string } (사람이 읽을 한국어 문장)과 4xx/5xx 상태 코드다.
+// 공개 경로: GET /l/:slug (스마트 링크 페이지), GET /l/:slug/go/:itemId, GET /media/:file, POST|GET|DELETE /mcp
+
+import type { Network, PostKind } from './networks.ts'
+
+export type ID = number
+/** 'YYYY-MM-DD' (브랜드 시간대 기준 날짜) */
+export type DateStr = string
+/** epoch 밀리초 */
+export type Millis = number
+
+export interface Me {
+  id: ID
+  name: string
+  email: string
+}
+
+export interface AiStatus {
+  available: boolean
+  /** 키를 어디서 읽었는지 */
+  source: 'env' | 'settings' | null
+  model: string
+}
+
+export interface AppState {
+  setupNeeded: boolean
+  demo: boolean
+  user: Me | null
+  /** 체험 모드에서만 로그인 화면에 보여 준다 */
+  demoLogin: { email: string; password: string } | null
+  ai: AiStatus
+  version: string
+}
+
+// ─ 브랜드·계정 ─
+
+export interface BrandInput {
+  name: string
+  color: string
+  timezone: string
+  description: string
+  /** AI가 글을 쓸 때 따르는 말투·금칙어 같은 브랜드 가이드 */
+  voice: string
+}
+
+export interface Brand extends BrandInput {
+  id: ID
+  created_at: Millis
+  accounts: AccountSummary[]
+}
+
+export type AccountMode = 'demo' | 'live'
+export type AccountStatus = 'ok' | 'error' | 'paused'
+
+export interface AccountSummary {
+  id: ID
+  brand_id: ID
+  network: Network
+  mode: AccountMode
+  handle: string
+  display_name: string
+  avatar_url: string
+  status: AccountStatus
+  status_message: string
+  followers: number
+  last_synced_at: Millis | null
+  /** 데모 계정은 실제로 없는 주소일 수 있다 */
+  profile_url: string
+}
+
+export interface AccountInput {
+  network: Network
+  mode: AccountMode
+  handle: string
+  display_name?: string
+  /** live 연결에 쓰는 비밀값. Bluesky는 { appPassword, service? } */
+  credentials?: Record<string, string>
+}
+
+// ─ 분석 ─
+
+export interface Range {
+  from: DateStr
+  to: DateStr
+}
+
+export interface Kpis {
+  /** 기간 마지막 날 팔로워 */
+  followers: number
+  /** 기간 첫날 직전 팔로워 */
+  followers_start: number
+  net_followers: number
+  /** 네트워크가 제공하지 않으면 null */
+  impressions: number | null
+  reach: number | null
+  /** 좋아요 + 댓글 + 공유 + 저장 */
+  engagement: number
+  /** 게시물별 참여율(참여 ÷ 도달, 도달이 없으면 ÷ 팔로워)의 평균, % */
+  engagement_rate: number
+  posts: number
+  avg_engagement: number
+  likes: number
+  comments: number
+  shares: number
+  saves: number
+  video_views: number
+  clicks: number
+}
+
+export interface KpiSet {
+  current: Kpis
+  previous: Kpis
+}
+
+export interface Point {
+  date: DateStr
+  value: number
+}
+
+export interface AccountOverview {
+  account: AccountSummary
+  kpis: KpiSet
+  /** 기간 동안의 일별 팔로워(스파크라인용) */
+  followers: Point[]
+}
+
+export interface BrandOverview {
+  range: Range
+  previous: Range
+  totals: KpiSet
+  accounts: AccountOverview[]
+  /** 브랜드 전체 일별 참여 합계 */
+  engagement: Point[]
+  /** 다가오는 예약 게시물(최대 5개) */
+  upcoming: PlannedPost[]
+  /** 기간 중 참여가 가장 많은 게시물(최대 5개) */
+  top_posts: NetworkPost[]
+  inbox_new: number
+}
+
+export interface BestTimes {
+  timezone: string
+  /** [요일 0=월 … 6=일][시 0…23] 0~1로 정규화한 점수 */
+  grid: number[][]
+  /** 같은 칸의 근거 게시물 수 */
+  counts: number[][]
+  /** 점수가 높은 칸(최대 5개) */
+  top: { weekday: number; hour: number; score: number; posts: number }[]
+  based_on_posts: number
+  /** history = 내 게시물 기록만, blended = 기록 + 네트워크 일반 경향, default = 기록이 거의 없어 일반 경향만 */
+  method: 'history' | 'blended' | 'default'
+}
+
+export interface HashtagStat {
+  tag: string
+  posts: number
+  avg_engagement: number
+  avg_engagement_rate: number
+}
+
+export interface KindStat {
+  kind: PostKind
+  posts: number
+  avg_engagement: number
+  avg_engagement_rate: number
+  avg_reach: number | null
+}
+
+export interface AccountAnalytics {
+  account: AccountSummary
+  range: Range
+  previous: Range
+  kpis: KpiSet
+  series: {
+    followers: Point[]
+    net_followers: Point[]
+    impressions: Point[] | null
+    reach: Point[] | null
+    engagement: Point[]
+    posts: Point[]
+  }
+  by_kind: KindStat[]
+  best_times: BestTimes
+  hashtags: HashtagStat[]
+}
+
+export interface NetworkPost {
+  id: ID
+  account_id: ID
+  network: Network
+  handle: string
+  external_id: string
+  url: string
+  text: string
+  kind: PostKind
+  thumbnail: string
+  published_at: Millis
+  likes: number
+  comments: number
+  shares: number
+  saves: number
+  impressions: number | null
+  reach: number | null
+  video_views: number | null
+  clicks: number
+  engagement: number
+  engagement_rate: number
+  /** 올림 플래너에서 예약해 올린 글인지 */
+  from_planner: boolean
+}
+
+export type PostSort = 'recent' | 'engagement' | 'engagement_rate' | 'reach' | 'impressions' | 'likes' | 'comments' | 'shares'
+
+export interface PostList {
+  total: number
+  items: NetworkPost[]
+}
+
+// ─ 플래너 ─
+
+export type PlannedStatus = 'draft' | 'scheduled' | 'publishing' | 'published' | 'partial' | 'failed'
+export type TargetStatus = 'pending' | 'publishing' | 'published' | 'failed'
+
+export interface MediaItem {
+  /** 올림 서버 주소(/media/…) 또는 외부 URL */
+  url: string
+  kind: 'image' | 'video'
+  alt: string
+  name?: string
+}
+
+export interface PostTarget {
+  id: ID
+  account_id: ID
+  network: Network
+  handle: string
+  /** 이 계정에만 쓸 문구. null이면 공통 문구 */
+  text_override: string | null
+  status: TargetStatus
+  error: string
+  url: string
+  published_at: Millis | null
+  attempts: number
+}
+
+export interface PlannedPost {
+  id: ID
+  brand_id: ID
+  text: string
+  media: MediaItem[]
+  link: string
+  status: PlannedStatus
+  scheduled_at: Millis | null
+  published_at: Millis | null
+  source: 'web' | 'mcp' | 'ai'
+  note: string
+  labels: string[]
+  created_at: Millis
+  updated_at: Millis
+  targets: PostTarget[]
+}
+
+export interface PlannedPostInput {
+  text: string
+  media: MediaItem[]
+  link?: string
+  account_ids: ID[]
+  /** account_id(문자열 키) → 그 계정에만 쓸 문구 */
+  overrides?: Record<string, string>
+  scheduled_at: Millis | null
+  /** scheduled는 scheduled_at이 꼭 있어야 한다 */
+  status: 'draft' | 'scheduled'
+  note?: string
+  labels?: string[]
+}
+
+export interface ValidationIssue {
+  account_id: ID | null
+  level: 'error' | 'warning'
+  message: string
+}
+
+export interface SaveResult {
+  post: PlannedPost
+  warnings: ValidationIssue[]
+}
+
+// ─ 경쟁사 ─
+
+export interface Competitor {
+  id: ID
+  brand_id: ID
+  network: Network
+  handle: string
+  display_name: string
+  avatar_url: string
+  mode: AccountMode
+  status: 'ok' | 'error'
+  status_message: string
+  last_synced_at: Millis | null
+  profile_url: string
+}
+
+export interface CompetitorRow {
+  kind: 'mine' | 'competitor'
+  /** kind가 mine이면 계정 id, competitor면 경쟁사 id */
+  id: ID
+  network: Network
+  handle: string
+  display_name: string
+  avatar_url: string
+  followers: number
+  net_followers: number
+  /** 기간 팔로워 증가율 % */
+  growth_rate: number
+  posts: number
+  posts_per_week: number
+  avg_engagement: number
+  /** 게시물당 참여 ÷ 팔로워, % */
+  engagement_rate: number
+  followers_series: Point[]
+}
+
+export interface CompetitorPost {
+  id: ID
+  competitor_id: ID
+  handle: string
+  url: string
+  text: string
+  kind: PostKind
+  published_at: Millis
+  likes: number
+  comments: number
+  shares: number
+  engagement: number
+}
+
+export interface CompetitorComparison {
+  network: Network
+  /** 이 브랜드에서 비교할 수 있는 네트워크(내 계정이나 경쟁사가 있는 곳) */
+  networks: Network[]
+  range: Range
+  rows: CompetitorRow[]
+  competitors: Competitor[]
+  top_posts: CompetitorPost[]
+}
+
+// ─ 인박스 ─
+
+export type InboxKind = 'comment' | 'mention' | 'reply' | 'message'
+export type InboxStatus = 'new' | 'read' | 'replied' | 'archived'
+
+export interface InboxItem {
+  id: ID
+  account_id: ID
+  network: Network
+  handle: string
+  kind: InboxKind
+  author_handle: string
+  author_name: string
+  author_avatar: string
+  text: string
+  post_url: string
+  post_excerpt: string
+  received_at: Millis
+  status: InboxStatus
+  reply_text: string
+  replied_at: Millis | null
+  sentiment: 'positive' | 'neutral' | 'negative' | 'question' | ''
+  /** 이 네트워크에서 올림이 답장을 보낼 수 있는지(데모 계정은 기록만 남는다) */
+  can_reply: boolean
+}
+
+export interface InboxList {
+  counts: Record<InboxStatus, number>
+  items: InboxItem[]
+}
+
+// ─ 스마트 링크(링크 인 바이오) ─
+
+export interface LinkItem {
+  id: ID
+  label: string
+  url: string
+  position: number
+  active: boolean
+  clicks: number
+}
+
+export interface LinkPageInput {
+  slug: string
+  title: string
+  bio: string
+  avatar_url: string
+  theme: 'light' | 'dark' | 'brand'
+  items: { id?: ID; label: string; url: string; active: boolean }[]
+}
+
+export interface LinkPage {
+  id: ID
+  brand_id: ID
+  slug: string
+  title: string
+  bio: string
+  avatar_url: string
+  theme: 'light' | 'dark' | 'brand'
+  items: LinkItem[]
+  /** 절대 주소(예: http://localhost:4300/l/slug) */
+  public_url: string
+  views: number
+}
+
+export interface LinkStats {
+  range: Range
+  views: Point[]
+  clicks: Point[]
+  total_views: number
+  total_clicks: number
+  /** 클릭 ÷ 조회, % */
+  ctr: number
+  items: { id: ID; label: string; clicks: number }[]
+}
+
+// ─ 리포트 ─
+
+export interface ReportInput {
+  title: string
+  from: DateStr
+  to: DateStr
+  account_ids: ID[]
+  /** Claude로 요약을 붙일지 */
+  ai_summary: boolean
+}
+
+export interface ReportSummary {
+  id: ID
+  brand_id: ID
+  title: string
+  from: DateStr
+  to: DateStr
+  account_ids: ID[]
+  created_at: Millis
+  created_by: string
+  has_ai: boolean
+}
+
+export interface Insight {
+  title: string
+  detail: string
+  kind: 'good' | 'warning' | 'idea'
+}
+
+/** 리포트를 만든 순간의 데이터를 그대로 담아 둔다(나중에 열어도 숫자가 바뀌지 않는다). */
+export interface ReportData {
+  report: ReportSummary
+  brand: { id: ID; name: string; color: string; timezone: string }
+  overview: { range: Range; previous: Range; totals: KpiSet; accounts: AccountOverview[]; engagement: Point[] }
+  accounts: AccountAnalytics[]
+  top_posts: NetworkPost[]
+  ai_summary: Insight[] | null
+}
+
+// ─ AI ─
+
+export interface ComposeRequest {
+  brand_id: ID
+  /** 무엇에 대해 쓸지 */
+  brief: string
+  account_ids: ID[]
+  tone?: string
+  include_hashtags?: boolean
+}
+
+export interface ComposeResult {
+  drafts: { account_id: ID; network: Network; text: string }[]
+  note: string
+}
+
+export interface ImproveRequest {
+  brand_id: ID
+  text: string
+  network?: Network
+  /** 예: "더 짧게", "친근하게", "해시태그 추가" */
+  instruction: string
+}
+
+export interface InsightResult {
+  insights: Insight[]
+  generated_at: Millis
+}
+
+// ─ API 키·MCP ─
+
+export interface ApiKeyRow {
+  id: ID
+  name: string
+  /** 키 앞부분(식별용) */
+  prefix: string
+  scope: 'read' | 'write'
+  created_at: Millis
+  last_used_at: Millis | null
+}
+
+export interface ActivityRow {
+  id: ID
+  at: Millis
+  /** 예: '사용자', 'MCP · Claude Desktop', '예약 게시', 'AI' */
+  actor: string
+  action: string
+  detail: string
+  brand_id: ID | null
+}
+
+export interface McpInfo {
+  /** Streamable HTTP 주소(예: http://localhost:4300/mcp) */
+  http_url: string
+  /** stdio 실행 명령(node)과 인수 */
+  stdio_command: string
+  stdio_args: string[]
+  project_dir: string
+  demo: boolean
+  tools: { name: string; title: string; scope: 'read' | 'write' }[]
+}

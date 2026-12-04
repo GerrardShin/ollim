@@ -1,0 +1,4 @@
+{
+  "extends": "./tsconfig.json",
+  "include": ["src", "server/types.ts", "server/networks.ts"]
+}

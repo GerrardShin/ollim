@@ -1,0 +1,151 @@
+/* 분석 화면 전용 스타일(접두사 an-) */
+
+.an-notice {
+  margin-bottom: 16px;
+}
+
+.an-account-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 18px;
+}
+
+.an-kpis {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 20px 24px;
+}
+
+@media (max-width: 900px) {
+  .an-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.an-top {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.an-top li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.an-top li:last-child {
+  border-bottom: 0;
+}
+
+.an-rank {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.an-sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.an-sort:hover {
+  color: var(--text);
+}
+
+.an-posts {
+  margin-top: 16px;
+}
+
+.an-posts-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 18px 20px 12px;
+}
+
+.an-table-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.an-search {
+  position: relative;
+  display: inline-flex;
+}
+
+.an-search svg {
+  position: absolute;
+  top: 50%;
+  left: 10px;
+  color: var(--text-3);
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+.an-search input {
+  width: 200px;
+  padding-left: 32px;
+}
+
+.an-posts .table th:first-child,
+.an-posts .table td:first-child {
+  padding-left: 20px;
+}
+
+.an-posts .table th:last-child,
+.an-posts .table td:last-child {
+  padding-right: 20px;
+}
+
+.an-post-cell {
+  min-width: 280px;
+  max-width: 440px;
+}
+
+.an-date {
+  white-space: nowrap;
+}
+
+.an-thumb {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 6px;
+  background: var(--surface-2);
+  object-fit: cover;
+}
+
+.an-pager {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 20px;
+  border-top: 1px solid var(--border);
+}

@@ -1,0 +1,164 @@
+/* 리포트 목록과 문서 */
+
+.rp-nowrap {
+  white-space: nowrap;
+}
+
+.rp-doc {
+  max-width: 1080px;
+  margin: 0 auto;
+}
+
+.rp-doc > .card + .card,
+.rp-doc > .card + .grid,
+.rp-doc > .grid + .card,
+.rp-doc > section + section {
+  margin-top: 16px;
+}
+
+.rp-head {
+  position: relative;
+  overflow: hidden;
+  padding-top: 26px;
+}
+
+.rp-band {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 6px;
+}
+
+.rp-brand {
+  color: var(--text-2);
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.rp-title {
+  margin: 4px 0 14px;
+  font-size: 26px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+.rp-meta {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 10px 20px;
+  margin: 0 0 12px;
+}
+
+.rp-meta dt {
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+.rp-meta dd {
+  margin: 2px 0 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.rp-h2 {
+  margin-bottom: 14px;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.rp-stats {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 20px;
+}
+
+.rp-insights {
+  display: flex;
+  flex-direction: column;
+}
+
+.rp-insight {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.rp-insight:last-child {
+  border-bottom: 0;
+}
+
+.rp-insight-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+}
+
+.rp-insight.good .rp-insight-icon {
+  background: var(--good-soft);
+  color: var(--good-text);
+}
+
+.rp-insight.warning .rp-insight-icon {
+  background: var(--warning-soft);
+  color: var(--warning-text);
+}
+
+.rp-insight.idea .rp-insight-icon {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.rp-insight-kind {
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.rp-post-text {
+  min-width: 220px;
+  max-width: 420px;
+}
+
+.rp-follower-grid {
+  margin-top: 16px;
+}
+
+.rp-foot {
+  margin-top: 20px;
+  text-align: center;
+}
+
+@media (max-width: 1100px) {
+  .rp-stats {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 600px) {
+  .rp-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media print {
+  .rp-doc {
+    max-width: none;
+  }
+
+  .rp-stats {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .rp-band {
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+
+  .rp-follower-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

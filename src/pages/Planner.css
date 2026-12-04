@@ -1,0 +1,431 @@
+/* 플래너 화면(pl-) */
+
+.pl-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.pl-period {
+  min-width: 120px;
+  margin-left: 6px;
+  font-size: 15px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.pl-undated {
+  margin-bottom: 12px;
+}
+
+.pl-undated .link-btn {
+  margin-left: auto;
+  white-space: nowrap;
+}
+
+/* ───── 월 달력: 칸 사이 1px 틈을 테두리처럼 쓴다 ───── */
+
+.pl-scroll {
+  overflow-x: auto;
+  border-radius: var(--radius);
+}
+
+.pl-month {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(108px, 1fr));
+  gap: 1px;
+  min-width: 760px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--border);
+  overflow: hidden;
+}
+
+.pl-weekday {
+  padding: 8px 10px;
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.pl-day {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  min-height: 116px;
+  padding: 6px;
+  background: var(--surface);
+  cursor: pointer;
+}
+
+.pl-day:hover:not(.pl-past) {
+  background: color-mix(in srgb, var(--accent-soft) 35%, var(--surface));
+}
+
+.pl-day.pl-outside {
+  background: color-mix(in srgb, var(--surface-2) 55%, var(--surface));
+}
+
+.pl-day.pl-past {
+  background: var(--surface-2);
+  cursor: default;
+}
+
+.pl-day-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.pl-date {
+  display: inline-grid;
+  place-items: center;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 4px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.pl-outside .pl-date,
+.pl-past .pl-date {
+  color: var(--text-3);
+}
+
+.pl-today .pl-date {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+.pl-add-day {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-2);
+  opacity: 0;
+}
+
+.pl-day:hover .pl-add-day,
+.pl-add-day:focus-visible {
+  opacity: 1;
+}
+
+.pl-add-day:hover {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.pl-chips {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.pl-chip {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  min-width: 0;
+  padding: 3px 6px;
+  border: 0;
+  border-left: 3px solid var(--text-3);
+  border-radius: 5px;
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.4;
+  text-align: left;
+}
+
+.pl-past .pl-chip {
+  background: var(--surface);
+}
+
+.pl-chip:hover {
+  background: var(--surface-3);
+}
+
+.pl-chip-time {
+  flex: none;
+  color: var(--text-2);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.pl-chip-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pl-st-icon {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  color: var(--text-2);
+}
+
+/* 상태별 왼쪽 선. 색만으로 구분하지 않도록 칩 안에 상태 아이콘도 함께 둔다. */
+.pl-st-draft {
+  border-left-color: var(--text-3);
+}
+
+.pl-st-scheduled,
+.pl-st-publishing {
+  border-left-color: var(--accent);
+}
+
+.pl-st-published {
+  border-left-color: var(--good);
+}
+
+.pl-st-partial {
+  border-left-color: var(--warning);
+}
+
+.pl-st-failed {
+  border-left-color: var(--critical);
+}
+
+.pl-st-failed .pl-st-icon,
+.pl-st-partial .pl-st-icon {
+  color: var(--critical-text);
+}
+
+.pl-st-published .pl-st-icon {
+  color: var(--good-text);
+}
+
+.pl-st-scheduled .pl-st-icon,
+.pl-st-publishing .pl-st-icon {
+  color: var(--accent-text);
+}
+
+.pl-more {
+  align-self: flex-start;
+  padding: 1px 6px;
+  border: 0;
+  background: none;
+  color: var(--accent-text);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.pl-more:hover {
+  text-decoration: underline;
+}
+
+.pl-nets {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+}
+
+.pl-nets-more {
+  color: var(--text-2);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+/* ───── 주 보기 ───── */
+
+.pl-week {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(128px, 1fr));
+  gap: 1px;
+  min-width: 900px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--border);
+  overflow: hidden;
+}
+
+.pl-col {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 440px;
+  background: var(--surface);
+}
+
+.pl-col.pl-past {
+  background: var(--surface-2);
+}
+
+.pl-col-head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.pl-col-head strong {
+  color: var(--text);
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
+}
+
+.pl-col.pl-today .pl-col-head strong {
+  color: var(--accent-text);
+}
+
+.pl-col.pl-past .pl-col-head strong {
+  color: var(--text-3);
+}
+
+.pl-col-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+  cursor: pointer;
+}
+
+.pl-col.pl-past .pl-col-body {
+  cursor: default;
+}
+
+.pl-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-left-width: 3px;
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12.5px;
+  text-align: left;
+}
+
+.pl-card:hover {
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-sm);
+}
+
+.pl-card.pl-st-draft {
+  border-left-color: var(--text-3);
+}
+
+.pl-card.pl-st-scheduled,
+.pl-card.pl-st-publishing {
+  border-left-color: var(--accent);
+}
+
+.pl-card.pl-st-published {
+  border-left-color: var(--good);
+}
+
+.pl-card.pl-st-partial {
+  border-left-color: var(--warning);
+}
+
+.pl-card.pl-st-failed {
+  border-left-color: var(--critical);
+}
+
+.pl-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.pl-card-time {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.pl-card .badge {
+  height: 20px;
+  font-size: 11px;
+}
+
+.pl-add {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 32px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 8px;
+  background: none;
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+.pl-add:hover {
+  border-color: var(--accent);
+  color: var(--accent-text);
+}
+
+/* ───── 목록 보기 ───── */
+
+.pl-table td {
+  vertical-align: top;
+}
+
+.pl-row {
+  cursor: pointer;
+}
+
+.pl-when {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.pl-open {
+  display: block;
+  max-width: 460px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font-weight: 500;
+  text-align: left;
+}
+
+.pl-open:hover {
+  color: var(--accent-text);
+}
+
+.pl-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.pl-tags .badge {
+  height: 20px;
+  font-size: 11px;
+}
+
+.pl-actions {
+  display: inline-flex;
+  justify-content: flex-end;
+  gap: 2px;
+}

@@ -1,0 +1,430 @@
+import { createReadStream } from 'node:fs'
+import { stat } from 'node:fs/promises'
+import { join } from 'node:path'
+import { Readable } from 'node:stream'
+import { Hono } from 'hono'
+import type { Context } from 'hono'
+import { bodyLimit } from 'hono/body-limit'
+import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
+import { secureHeaders } from 'hono/secure-headers'
+import type { ContentfulStatusCode } from 'hono/utils/http-status'
+import { z } from 'zod'
+import { aiStatus, compose, improve, insights, removeAiKey, saveAiKey, suggestReply } from './ai.ts'
+import { accountAnalytics, brandOverview, competitorComparison, linkStats, listPosts, resolveRange } from './analytics.ts'
+import {
+  SESSION_COOKIE, SESSION_DAYS, callerFromApiKey, checkLoginAllowed, clearLoginFailures, createApiKey, createSession, endSession, hashPassword,
+  listApiKeys, recordLoginFailure, revokeApiKey, sessionUser, verifyPassword,
+} from './auth.ts'
+import { createBrand, deleteBrand, updateBrand } from './brands.ts'
+import { PROJECT_DIR } from './context.ts'
+import { DEMO_LOGIN } from './demo.ts'
+import { AppError, getAccount, getBrand, getCompetitor, listBrands, logActivity, toId } from './domain.ts'
+import type { Ctx } from './domain.ts'
+import { inboxBrandId, listInbox, markInbox, replyInbox } from './inbox.ts'
+import { followLink, getLinkPage, linkPageId, renderPublicPage, saveLinkPage } from './linkpage.ts'
+import { handleMcpHttp } from './mcp.ts'
+import { MAX_UPLOAD, MEDIA_FILE, mimeOfFile, saveUpload } from './media.ts'
+import { NETWORK_IDS, POST_KINDS, isNetwork } from './networks.ts'
+import type { PostKind } from './networks.ts'
+import { deletePlanned, duplicatePlanned, getPlanned, listPlanned, parseStatuses, publishNow, savePlanned, upcomingPosts, validatePlanned } from './planner.ts'
+import { createReport, deleteReport, getReport, listReports, reportBrandId } from './reports.ts'
+import { addAccount, addCompetitor, removeAccount, removeCompetitor, setAccountStatus, syncAccount, syncCompetitor } from './sync.ts'
+import { isDateStr } from './time.ts'
+import { TOOLS } from './tools.ts'
+import type { ActivityRow, AppState, McpInfo, Me, PostSort } from './types.ts'
+
+z.config(z.locales.ko())
+
+type Env = { Variables: { user: Me } }
+
+const ID = z.number().int().positive()
+
+const Schemas = {
+  setup: z.object({ name: z.string().trim().min(1).max(40), email: z.email().max(120), password: z.string().min(8).max(200) }),
+  login: z.object({ email: z.string().trim().max(120), password: z.string().max(200) }),
+  password: z.object({ current: z.string().max(200), next: z.string().min(8).max(200) }),
+  brand: z.object({
+    name: z.string().max(40), color: z.string().max(7), timezone: z.string().max(60), description: z.string().max(500), voice: z.string().max(2000),
+  }).partial(),
+  account: z.object({
+    network: z.enum(NETWORK_IDS), mode: z.enum(['demo', 'live']), handle: z.string().max(120), display_name: z.string().max(60).optional(),
+    credentials: z.record(z.string(), z.string().max(500)).optional(),
+  }),
+  accountPatch: z.object({ status: z.enum(['ok', 'paused']) }),
+  planned: z.object({
+    text: z.string().max(70_000),
+    media: z.array(z.object({ url: z.string().max(2000), kind: z.enum(['image', 'video']), alt: z.string().max(1000).default(''), name: z.string().max(200).optional() })).max(10),
+    link: z.string().max(2000).optional(),
+    account_ids: z.array(ID).max(50),
+    overrides: z.record(z.string(), z.string().max(70_000)).optional(),
+    scheduled_at: z.number().nullable(),
+    status: z.enum(['draft', 'scheduled']),
+    note: z.string().max(2000).optional(),
+    labels: z.array(z.string().max(30)).max(10).optional(),
+  }),
+  competitor: z.object({ network: z.enum(NETWORK_IDS), handle: z.string().max(120) }),
+  reply: z.object({ text: z.string().max(5000) }),
+  mark: z.object({ ids: z.array(ID).max(500), status: z.enum(['new', 'read', 'archived']) }),
+  linkPage: z.object({
+    slug: z.string().max(60), title: z.string().max(80), bio: z.string().max(300), avatar_url: z.string().max(2000), theme: z.enum(['light', 'dark', 'brand']),
+    items: z.array(z.object({ id: ID.optional(), label: z.string().max(80), url: z.string().max(2000), active: z.boolean() })).max(30),
+  }),
+  report: z.object({ title: z.string().max(80), from: z.string(), to: z.string(), account_ids: z.array(ID).max(50), ai_summary: z.boolean() }),
+  aiKey: z.object({ apiKey: z.string().max(300) }),
+  compose: z.object({ brand_id: ID, brief: z.string().max(3000), account_ids: z.array(ID).max(20), tone: z.string().max(100).optional(), include_hashtags: z.boolean().optional() }),
+  improve: z.object({ brand_id: ID, text: z.string().max(10_000), network: z.enum(NETWORK_IDS).optional(), instruction: z.string().max(500) }),
+  insights: z.object({ brand_id: ID, from: z.string().optional(), to: z.string().optional() }),
+  aiReply: z.object({ inbox_id: ID }),
+  apiKey: z.object({ name: z.string().trim().min(1).max(40), scope: z.enum(['read', 'write']) }),
+}
+
+async function readBody<S extends z.ZodType>(c: Context, schema: S): Promise<z.infer<S>> {
+  let raw: unknown
+  try {
+    raw = await c.req.json()
+  } catch {
+    throw new AppError(400, '요청 본문이 올바른 JSON이 아닙니다.')
+  }
+  const parsed = schema.safeParse(raw)
+  if (!parsed.success) {
+    const detail = parsed.error.issues.slice(0, 3).map((issue) => `${issue.path.join('.') || '입력'}: ${issue.message}`).join(', ')
+    throw new AppError(400, `입력값을 확인해 주세요. ${detail}`)
+  }
+  return parsed.data
+}
+
+const SORTS: PostSort[] = ['recent', 'engagement', 'engagement_rate', 'reach', 'impressions', 'likes', 'comments', 'shares']
+
+export function createApp(ctx: Ctx, options: { secureCookie: boolean }) {
+  const app = new Hono<Env>()
+
+  app.onError((error, c) => {
+    if (error instanceof AppError) return c.json({ error: error.message }, error.status as ContentfulStatusCode)
+    console.error(error)
+    return c.json({ error: '서버에서 오류가 났습니다. 잠시 뒤에 다시 시도해 주세요.' }, 500)
+  })
+
+  app.use('*', secureHeaders({
+    contentSecurityPolicy: {
+      defaultSrc: ["'self'"],
+      scriptSrc: ["'self'"],
+      styleSrc: ["'self'", "'unsafe-inline'"],
+      imgSrc: ["'self'", 'data:', 'blob:', 'https:'],
+      mediaSrc: ["'self'", 'blob:'],
+      fontSrc: ["'self'"],
+      connectSrc: ["'self'"],
+      objectSrc: ["'none'"],
+      frameAncestors: ["'none'"],
+      baseUri: ["'self'"],
+      formAction: ["'self'"],
+    },
+    referrerPolicy: 'strict-origin-when-cross-origin',
+  }))
+
+  // ───────────── 공개 경로 ─────────────
+
+  app.get('/l/:slug', (c) => {
+    const html = renderPublicPage(ctx, c.req.param('slug'), c.req.header('user-agent') ?? '')
+    return html ? c.html(html) : c.html('<!doctype html><meta charset="utf-8"><title>없는 페이지</title><p style="font-family:sans-serif;text-align:center;margin-top:20vh">없는 페이지입니다.</p>', 404)
+  })
+
+  app.get('/l/:slug/go/:item', (c) => {
+    const item = Number(c.req.param('item'))
+    const target = Number.isSafeInteger(item) ? followLink(ctx, c.req.param('slug'), item, c.req.header('user-agent') ?? '') : null
+    return target ? c.redirect(target, 302) : c.text('없는 링크입니다.', 404)
+  })
+
+  app.get('/media/:file', async (c) => {
+    const file = c.req.param('file')
+    if (!MEDIA_FILE.test(file)) return c.notFound()
+    const path = join(ctx.mediaDir, file)
+    const info = await stat(path).catch(() => null)
+    if (!info) return c.notFound()
+    return new Response(Readable.toWeb(createReadStream(path)) as ReadableStream, {
+      headers: {
+        'content-type': mimeOfFile(file),
+        'content-length': String(info.size),
+        'cache-control': 'public, max-age=31536000, immutable',
+        'x-content-type-options': 'nosniff',
+      },
+    })
+  })
+
+  // MCP(Streamable HTTP). 'Authorization: Bearer <API 키>'가 필요하다.
+  app.all('/mcp', async (c) => {
+    const caller = callerFromApiKey(ctx.db, c.req.header('authorization'))
+    if (!caller) {
+      return c.json(
+        { jsonrpc: '2.0', error: { code: -32001, message: '올림 API 키가 필요합니다. 웹 화면의 AI · MCP 메뉴에서 키를 만들어 Authorization: Bearer <키> 로 보내 주세요.' }, id: null },
+        401,
+        { 'www-authenticate': 'Bearer realm="ollim"' },
+      )
+    }
+    return handleMcpHttp(ctx, c.req.raw, caller)
+  })
+
+  // ───────────── API ─────────────
+
+  const api = new Hono<Env>()
+
+  api.use('*', async (c, next) => {
+    // 상태를 바꾸는 요청은 우리 화면만 붙이는 헤더가 있어야 한다(다른 사이트가 몰래 보내는 요청을 막는다).
+    if (c.req.method !== 'GET' && c.req.header('x-requested-with') !== 'ollim') throw new AppError(403, '허용되지 않은 요청입니다.')
+    await next()
+    c.header('cache-control', 'no-store')
+  })
+
+  const hasUsers = () => !!ctx.db.get('SELECT 1 FROM users LIMIT 1')
+  const startSession = (c: Context, userId: number) => {
+    setCookie(c, SESSION_COOKIE, createSession(ctx.db, userId), {
+      httpOnly: true, sameSite: 'Lax', secure: options.secureCookie, path: '/', maxAge: SESSION_DAYS * 86_400,
+    })
+  }
+
+  api.get('/state', (c) => c.json<AppState>({
+    setupNeeded: !hasUsers(),
+    demo: ctx.demo,
+    user: sessionUser(ctx.db, getCookie(c, SESSION_COOKIE)),
+    demoLogin: ctx.demo ? DEMO_LOGIN : null,
+    ai: aiStatus(ctx),
+    version: ctx.version,
+  }))
+
+  api.post('/setup', async (c) => {
+    const body = await readBody(c, Schemas.setup)
+    if (hasUsers()) throw new AppError(409, '이미 관리자 계정이 있습니다. 로그인해 주세요.')
+    const id = ctx.db.run(
+      'INSERT INTO users (email, name, pw_hash, created_at) VALUES (?, ?, ?, ?)',
+      body.email.toLowerCase(), body.name, await hashPassword(body.password), Date.now(),
+    ).lastId
+    startSession(c, id)
+    logActivity(ctx, body.name, '관리자 계정 만들기', body.email)
+    return c.json({ ok: true })
+  })
+
+  api.post('/login', async (c) => {
+    const body = await readBody(c, Schemas.login)
+    const key = `login:${body.email.toLowerCase()}`
+    checkLoginAllowed(ctx.db, key)
+    const user = ctx.db.get<{ id: number; pw_hash: string }>('SELECT id, pw_hash FROM users WHERE email = ?', body.email)
+    if (!user || !(await verifyPassword(body.password, user.pw_hash))) {
+      recordLoginFailure(ctx.db, key)
+      throw new AppError(401, '이메일이나 비밀번호가 맞지 않습니다.')
+    }
+    clearLoginFailures(ctx.db, key)
+    startSession(c, user.id)
+    return c.json({ ok: true })
+  })
+
+  api.post('/logout', (c) => {
+    endSession(ctx.db, getCookie(c, SESSION_COOKIE))
+    deleteCookie(c, SESSION_COOKIE, { path: '/' })
+    return c.json({ ok: true })
+  })
+
+  // 여기부터는 로그인이 필요하다.
+  api.use('*', async (c, next) => {
+    const user = sessionUser(ctx.db, getCookie(c, SESSION_COOKIE))
+    if (!user) throw new AppError(401, '로그인이 필요합니다.')
+    c.set('user', user)
+    await next()
+  })
+
+  const actor = (c: Context<Env>) => c.get('user').name
+  const idParam = (c: Context, name = 'id') => toId(c.req.param(name))
+  const rangeOf = (c: Context, timeZone: string) => resolveRange(c.req.query('from'), c.req.query('to'), timeZone)
+
+  api.post('/me/password', async (c) => {
+    const body = await readBody(c, Schemas.password)
+    const me = c.get('user')
+    const row = ctx.db.get<{ pw_hash: string }>('SELECT pw_hash FROM users WHERE id = ?', me.id)
+    if (!row || !(await verifyPassword(body.current, row.pw_hash))) throw new AppError(400, '지금 비밀번호가 맞지 않습니다.')
+    ctx.db.run('UPDATE users SET pw_hash = ? WHERE id = ?', await hashPassword(body.next), me.id)
+    // 다른 기기의 로그인은 끊고 지금 기기만 새로 로그인한다.
+    ctx.db.run('DELETE FROM sessions WHERE user_id = ?', me.id)
+    startSession(c, me.id)
+    return c.json({ ok: true })
+  })
+
+  // 브랜드
+  api.get('/brands', (c) => c.json(listBrands(ctx)))
+  api.post('/brands', async (c) => c.json(createBrand(ctx, await readBody(c, Schemas.brand), actor(c))))
+  api.patch('/brands/:id', async (c) => c.json(updateBrand(ctx, idParam(c), await readBody(c, Schemas.brand), actor(c))))
+  api.delete('/brands/:id', (c) => {
+    deleteBrand(ctx, idParam(c), actor(c))
+    return c.json({ ok: true })
+  })
+
+  // 계정
+  api.post('/brands/:id/accounts', async (c) => c.json(await addAccount(ctx, idParam(c), await readBody(c, Schemas.account), actor(c))))
+  api.patch('/accounts/:id', async (c) => c.json(setAccountStatus(ctx, idParam(c), (await readBody(c, Schemas.accountPatch)).status, actor(c))))
+  api.post('/accounts/:id/sync', async (c) => c.json(await syncAccount(ctx, idParam(c))))
+  api.delete('/accounts/:id', (c) => {
+    removeAccount(ctx, idParam(c), actor(c))
+    return c.json({ ok: true })
+  })
+
+  // 분석
+  api.get('/brands/:id/overview', (c) => {
+    const brand = getBrand(ctx, idParam(c))
+    return c.json(brandOverview(ctx, brand.id, rangeOf(c, brand.timezone), upcomingPosts(ctx, brand.id, 5)))
+  })
+  api.get('/accounts/:id/analytics', (c) => {
+    const account = getAccount(ctx, idParam(c))
+    return c.json(accountAnalytics(ctx, account.id, rangeOf(c, getBrand(ctx, account.brand_id).timezone)))
+  })
+  api.get('/brands/:id/posts', (c) => {
+    const brand = getBrand(ctx, idParam(c))
+    const sort = c.req.query('sort') as PostSort | undefined
+    const kind = c.req.query('kind') as PostKind | undefined
+    return c.json(listPosts(ctx, brand.id, {
+      ...rangeOf(c, brand.timezone),
+      account: c.req.query('account') ? toId(c.req.query('account'), '계정 ID') : null,
+      sort: sort && SORTS.includes(sort) ? sort : 'recent',
+      kind: kind && (POST_KINDS as readonly string[]).includes(kind) ? kind : null,
+      q: c.req.query('q') ?? null,
+      limit: Number(c.req.query('limit') ?? 20) || 20,
+      offset: Number(c.req.query('offset') ?? 0) || 0,
+    }))
+  })
+
+  // 플래너
+  api.get('/brands/:id/planned', (c) => {
+    const brand = getBrand(ctx, idParam(c))
+    const from = c.req.query('from')
+    const to = c.req.query('to')
+    return c.json(listPlanned(ctx, brand.id, {
+      from: isDateStr(from) ? from : undefined,
+      to: isDateStr(to) ? to : undefined,
+      status: parseStatuses(c.req.query('status')),
+    }))
+  })
+  api.post('/brands/:id/planned', async (c) => c.json(await savePlanned(ctx, idParam(c), await readBody(c, Schemas.planned), { source: 'web', actor: actor(c) })))
+  api.post('/brands/:id/planned/validate', async (c) => c.json(await validatePlanned(ctx, idParam(c), await readBody(c, Schemas.planned))))
+  api.patch('/planned/:id', async (c) => {
+    const post = getPlanned(ctx, idParam(c))
+    return c.json(await savePlanned(ctx, post.brand_id, await readBody(c, Schemas.planned), { id: post.id, source: 'web', actor: actor(c) }))
+  })
+  api.post('/planned/:id/publish', async (c) => c.json(await publishNow(ctx, idParam(c), actor(c))))
+  api.post('/planned/:id/duplicate', (c) => c.json(duplicatePlanned(ctx, idParam(c), actor(c))))
+  api.delete('/planned/:id', (c) => {
+    deletePlanned(ctx, idParam(c), actor(c))
+    return c.json({ ok: true })
+  })
+  api.post('/media', bodyLimit({ maxSize: MAX_UPLOAD + 1024 * 1024, onError: () => { throw new AppError(413, '파일은 50MB까지 올릴 수 있습니다.') } }), async (c) => {
+    const body = await c.req.parseBody()
+    const file = body.file
+    if (!(file instanceof File)) throw new AppError(400, '올릴 파일이 없습니다.')
+    return c.json(await saveUpload(ctx, file))
+  })
+
+  // 경쟁사
+  api.get('/brands/:id/competitors', (c) => {
+    const brand = getBrand(ctx, idParam(c))
+    const network = c.req.query('network')
+    return c.json(competitorComparison(ctx, brand.id, isNetwork(network) ? network : null, rangeOf(c, brand.timezone)))
+  })
+  api.post('/brands/:id/competitors', async (c) => {
+    const body = await readBody(c, Schemas.competitor)
+    return c.json(await addCompetitor(ctx, idParam(c), body.network, body.handle, actor(c)))
+  })
+  api.post('/competitors/:id/sync', async (c) => c.json(await syncCompetitor(ctx, idParam(c))))
+  api.delete('/competitors/:id', (c) => {
+    getCompetitor(ctx, idParam(c))
+    removeCompetitor(ctx, idParam(c), actor(c))
+    return c.json({ ok: true })
+  })
+
+  // 인박스
+  api.get('/brands/:id/inbox', (c) => c.json(listInbox(ctx, idParam(c), {
+    status: c.req.query('status'),
+    account: c.req.query('account') ? toId(c.req.query('account'), '계정 ID') : null,
+    kind: c.req.query('kind'),
+    limit: Number(c.req.query('limit') ?? 200) || 200,
+  })))
+  api.post('/inbox/mark', async (c) => {
+    const body = await readBody(c, Schemas.mark)
+    return c.json({ updated: markInbox(ctx, body.ids, body.status) })
+  })
+  api.post('/inbox/:id/reply', async (c) => {
+    const id = idParam(c)
+    inboxBrandId(ctx, id)
+    return c.json(await replyInbox(ctx, id, (await readBody(c, Schemas.reply)).text, actor(c)))
+  })
+
+  // 스마트 링크
+  api.get('/brands/:id/link-page', (c) => c.json(getLinkPage(ctx, idParam(c))))
+  api.put('/brands/:id/link-page', async (c) => c.json(saveLinkPage(ctx, idParam(c), await readBody(c, Schemas.linkPage), actor(c))))
+  api.get('/brands/:id/link-page/stats', (c) => {
+    const brand = getBrand(ctx, idParam(c))
+    return c.json(linkStats(ctx, linkPageId(ctx, brand.id) ?? 0, rangeOf(c, brand.timezone)))
+  })
+
+  // 리포트
+  api.get('/brands/:id/reports', (c) => c.json(listReports(ctx, idParam(c))))
+  api.post('/brands/:id/reports', async (c) => {
+    const body = await readBody(c, Schemas.report)
+    if (body.ai_summary && !aiStatus(ctx).available) throw new AppError(400, 'AI 요약을 넣으려면 먼저 Claude API 키를 설정해 주세요.')
+    return c.json(await createReport(ctx, idParam(c), body, actor(c)))
+  })
+  api.get('/reports/:id', (c) => c.json(getReport(ctx, idParam(c))))
+  api.delete('/reports/:id', (c) => {
+    reportBrandId(ctx, idParam(c))
+    deleteReport(ctx, idParam(c), actor(c))
+    return c.json({ ok: true })
+  })
+
+  // AI
+  api.get('/ai/status', (c) => c.json(aiStatus(ctx)))
+  api.put('/ai/key', async (c) => {
+    saveAiKey(ctx, (await readBody(c, Schemas.aiKey)).apiKey)
+    logActivity(ctx, actor(c), 'Claude API 키 저장')
+    return c.json(aiStatus(ctx))
+  })
+  api.delete('/ai/key', (c) => {
+    removeAiKey(ctx)
+    logActivity(ctx, actor(c), 'Claude API 키 삭제')
+    return c.json(aiStatus(ctx))
+  })
+  api.post('/ai/compose', async (c) => c.json(await compose(ctx, await readBody(c, Schemas.compose))))
+  api.post('/ai/improve', async (c) => c.json(await improve(ctx, await readBody(c, Schemas.improve))))
+  api.post('/ai/insights', async (c) => {
+    const body = await readBody(c, Schemas.insights)
+    const brand = getBrand(ctx, body.brand_id)
+    return c.json(await insights(ctx, brand.id, resolveRange(body.from, body.to, brand.timezone)))
+  })
+  api.post('/ai/reply', async (c) => c.json(await suggestReply(ctx, (await readBody(c, Schemas.aiReply)).inbox_id)))
+
+  // API 키·MCP
+  api.get('/keys', (c) => c.json(listApiKeys(ctx.db)))
+  api.post('/keys', async (c) => {
+    const body = await readBody(c, Schemas.apiKey)
+    const created = createApiKey(ctx.db, body.name, body.scope)
+    logActivity(ctx, actor(c), 'API 키 만들기', `${body.name} (${body.scope === 'write' ? '읽기·쓰기' : '읽기 전용'})`)
+    return c.json(created)
+  })
+  api.delete('/keys/:id', (c) => {
+    if (!revokeApiKey(ctx.db, idParam(c))) throw new AppError(404, '이미 폐기했거나 없는 키입니다.')
+    logActivity(ctx, actor(c), 'API 키 폐기', `#${idParam(c)}`)
+    return c.json({ ok: true })
+  })
+  api.get('/mcp-info', (c) => c.json<McpInfo>({
+    http_url: `${ctx.baseUrl}/mcp`,
+    stdio_command: process.execPath,
+    stdio_args: ['--disable-warning=ExperimentalWarning', join(PROJECT_DIR, 'server', 'mcp-stdio.ts'), ...(ctx.demo ? ['--demo'] : [])],
+    project_dir: PROJECT_DIR,
+    demo: ctx.demo,
+    tools: TOOLS.map((tool) => ({ name: tool.name, title: tool.title, scope: tool.scope })),
+  }))
+  api.get('/activity', (c) => {
+    const limit = Math.min(200, Math.max(1, Number(c.req.query('limit') ?? 30) || 30))
+    return c.json(ctx.db.all<ActivityRow>('SELECT id, at, actor, action, detail, brand_id FROM activity ORDER BY at DESC, id DESC LIMIT ?', limit))
+  })
+
+  api.all('*', () => {
+    throw new AppError(404, '없는 API 주소입니다.')
+  })
+
+  app.route('/api', api)
+  return app
+}
