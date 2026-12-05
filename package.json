@@ -1,7 +1,7 @@
 {
   "name": "ollim",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "description": "여러 소셜 계정의 게시 예약·분석·경쟁사·인박스·리포트를 한곳에서 관리하고 AI(MCP)로도 다루는 서비스",
   "engines": {
