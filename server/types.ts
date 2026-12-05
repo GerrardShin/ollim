@@ -3,7 +3,13 @@
 // ─ 엔드포인트 목록 (모두 /api 아래, 로그인 쿠키 필요. 표시가 없으면 JSON) ─
 // GET    /state                              → AppState (로그인 없이 호출 가능)
 // POST   /setup {name,email,password}        첫 관리자 계정 만들기
-// POST   /login {email,password} · POST /logout · POST /me/password {current,next}
+// POST   /login {email,password} · POST /logout · POST /me/password {current,next}  (비밀번호가 없는 계정은 current를 비워 보낸다)
+// GET    /auth/google/start?purpose=login|setup|link   Google 로그인 화면으로 보낸다(브라우저가 직접 여는 주소, 302)
+// GET    /auth/google/callback               Google이 돌려보내는 주소. 끝나면 / 또는 /settings?tab=account 로 보낸다
+//                                            (실패하면 ?google_error=코드, 연결에 성공하면 ?google=linked)
+// PUT    /setup/google {client_id,client_secret} → GoogleStatus  (관리자가 아직 없을 때만, 로그인 없이)
+// GET    /google · PUT /google {client_id,client_secret} · DELETE /google → GoogleStatus  (Google 로그인 설정)
+// DELETE /me/google                          내 계정의 Google 연결 끊기(비밀번호가 있어야 한다)
 //
 // GET    /brands                             → Brand[]
 // POST   /brands  BrandInput                 → Brand
@@ -74,6 +80,20 @@ export interface Me {
   id: ID
   name: string
   email: string
+  /** 비밀번호로도 로그인할 수 있는지. Google 계정으로 만든 관리자는 비밀번호를 만들기 전까지 false */
+  has_password: boolean
+  /** 묶은 Google 계정의 이메일. 묶지 않았으면 null */
+  google_email: string | null
+}
+
+export interface GoogleStatus {
+  /** 클라이언트 ID·보안 비밀번호가 있어 'Google로 로그인'을 쓸 수 있는지 */
+  enabled: boolean
+  /** 설정을 어디서 읽었는지 */
+  source: 'env' | 'settings' | null
+  client_id: string | null
+  /** Google Cloud의 OAuth 클라이언트에 등록해야 하는 리디렉션 URI */
+  redirect_uri: string
 }
 
 export interface AiStatus {
@@ -89,6 +109,8 @@ export interface AppState {
   user: Me | null
   /** 체험 모드에서만 로그인 화면에 보여 준다 */
   demoLogin: { email: string; password: string } | null
+  /** 로그인·첫 설정 화면의 'Google로 로그인' 버튼과 설정 안내에 쓴다 */
+  google: { enabled: boolean; redirect_uri: string }
   ai: AiStatus
   version: string
 }

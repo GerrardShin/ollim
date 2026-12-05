@@ -3,6 +3,7 @@ import type { FormEvent, ReactNode } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { LogIn, LogOut, Plus, Sparkles, UserPlus } from 'lucide-react'
 import type { AppState, Brand, BrandInput } from '../../server/types.ts'
+import { GoogleButton, GoogleConfigForm, useGoogleResult } from '../google.tsx'
 import { ApiError, request, saveBrandId } from '../lib.ts'
 import { Field } from '../ui.tsx'
 import { BRAND_COLORS, ColorPicker, TimeZoneSelect } from './Settings.tsx'
@@ -52,6 +53,7 @@ export function Login({ state }: { state: AppState }) {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const { busy, error, run } = useSubmit()
+  const google = useGoogleResult()
   const demo = state.demoLogin
 
   const submit = (event: FormEvent) => {
@@ -108,18 +110,27 @@ export function Login({ state }: { state: AppState }) {
             onChange={(event) => setPassword(event.target.value)}
           />
         </Field>
-        {error && <p className="field-error auth-error" role="alert">{error}</p>}
+        {(error || google.error) && <p className="field-error auth-error" role="alert">{error || google.error}</p>}
         <button className="btn btn-primary auth-submit" disabled={busy}>
           <LogIn size={16} /> {busy ? '확인 중…' : '로그인'}
         </button>
       </form>
+      {state.google.enabled && (
+        <>
+          <div className="auth-or">또는</div>
+          <GoogleButton purpose="login" className="auth-google">
+            Google로 로그인
+          </GoogleButton>
+        </>
+      )}
     </AuthCard>
   )
 }
 
-export function Setup() {
+export function Setup({ state }: { state: AppState }) {
   const [form, setForm] = useState({ name: '', email: '', password: '', confirm: '' })
   const { busy, error, setError, run } = useSubmit()
+  const google = useGoogleResult()
 
   const submit = (event: FormEvent) => {
     event.preventDefault()
@@ -134,6 +145,15 @@ export function Setup() {
 
   return (
     <AuthCard title="처음 오셨군요" sub="올림을 관리할 첫 관리자 계정을 만들어 주세요. 이 계정으로 로그인하게 됩니다.">
+      {google.error && <p className="field-error auth-error auth-google-error" role="alert">{google.error}</p>}
+      {state.google.enabled && (
+        <>
+          <GoogleButton purpose="setup" className="auth-google">
+            Google 계정으로 관리자 만들기
+          </GoogleButton>
+          <div className="auth-or">또는 이메일과 비밀번호로 만들기</div>
+        </>
+      )}
       <form className="auth-form" onSubmit={submit}>
         <Field label="이름" htmlFor="setup-name">
           <input
@@ -183,6 +203,13 @@ export function Setup() {
           <UserPlus size={16} /> {busy ? '만드는 중…' : '관리자 계정 만들기'}
         </button>
       </form>
+      {!state.google.enabled && (
+        <details className="auth-google-setup">
+          <summary>Google 계정으로 시작하고 싶다면</summary>
+          <p className="small muted">Google Cloud에서 OAuth 클라이언트를 만들어 아래에 넣으면, 비밀번호 없이 Google 계정으로 관리자를 만들 수 있습니다.</p>
+          <GoogleConfigForm path="/setup/google" redirectUri={state.google.redirect_uri} />
+        </details>
+      )}
     </AuthCard>
   )
 }

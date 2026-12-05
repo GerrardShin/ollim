@@ -42,11 +42,13 @@ export function createSession(db: Db, userId: number): string {
 
 export function sessionUser(db: Db, token: string | undefined): Me | null {
   if (!token) return null
-  return db.get<Me>(
-    `SELECT u.id, u.name, u.email FROM sessions s JOIN users u ON u.id = s.user_id
+  const row = db.get<Omit<Me, 'has_password'> & { has_password: number }>(
+    `SELECT u.id, u.name, u.email, u.pw_hash != '' AS has_password, u.google_email
+     FROM sessions s JOIN users u ON u.id = s.user_id
      WHERE s.token_hash = ? AND s.expires_at > ?`,
     sha256(token), Date.now(),
-  ) ?? null
+  )
+  return row ? { ...row, has_password: row.has_password === 1 } : null
 }
 
 export function endSession(db: Db, token: string | undefined) {

@@ -20,6 +20,11 @@ import { PROJECT_DIR } from './context.ts'
 import { DEMO_LOGIN } from './demo.ts'
 import { AppError, getAccount, getBrand, getCompetitor, listBrands, logActivity, toId } from './domain.ts'
 import type { Ctx } from './domain.ts'
+import {
+  GOOGLE_COOKIE_PATH, GOOGLE_PURPOSES, GOOGLE_STATE_COOKIE, GoogleFlowError, finishGoogle, googleRedirectUri, googleStatus, removeGoogleConfig,
+  saveGoogleConfig, startGoogle, unlinkGoogle,
+} from './google.ts'
+import type { GooglePurpose } from './google.ts'
 import { inboxBrandId, listInbox, markInbox, replyInbox } from './inbox.ts'
 import { followLink, getLinkPage, linkPageId, renderPublicPage, saveLinkPage } from './linkpage.ts'
 import { handleMcpHttp } from './mcp.ts'
@@ -71,6 +76,7 @@ const Schemas = {
   }),
   report: z.object({ title: z.string().max(80), from: z.string(), to: z.string(), account_ids: z.array(ID).max(50), ai_summary: z.boolean() }),
   aiKey: z.object({ apiKey: z.string().max(300) }),
+  google: z.object({ client_id: z.string().max(300), client_secret: z.string().max(300) }),
   compose: z.object({ brand_id: ID, brief: z.string().max(3000), account_ids: z.array(ID).max(20), tone: z.string().max(100).optional(), include_hashtags: z.boolean().optional() }),
   improve: z.object({ brand_id: ID, text: z.string().max(10_000), network: z.enum(NETWORK_IDS).optional(), instruction: z.string().max(500) }),
   insights: z.object({ brand_id: ID, from: z.string().optional(), to: z.string().optional() }),
@@ -186,6 +192,7 @@ export function createApp(ctx: Ctx, options: { secureCookie: boolean }) {
     demo: ctx.demo,
     user: sessionUser(ctx.db, getCookie(c, SESSION_COOKIE)),
     demoLogin: ctx.demo ? DEMO_LOGIN : null,
+    google: { enabled: googleStatus(ctx).enabled, redirect_uri: googleRedirectUri(ctx) },
     ai: aiStatus(ctx),
     version: ctx.version,
   }))
@@ -222,6 +229,53 @@ export function createApp(ctx: Ctx, options: { secureCookie: boolean }) {
     return c.json({ ok: true })
   })
 
+  // ───────────── Google 로그인 ─────────────
+  // 브라우저가 직접 이동해 오는 GET 주소라 JSON 대신 다른 화면 주소로 보낸다(302).
+
+  const googleBack = (purpose: GooglePurpose, query: string) => (purpose === 'link' ? `/settings?tab=account&${query}` : `/?${query}`)
+
+  // 첫 관리자를 Google로 만들 수 있도록, 관리자가 아직 없을 때만 로그인 없이 설정을 받는다(첫 설정은 이 PC에서만 열린다).
+  api.put('/setup/google', async (c) => {
+    const body = await readBody(c, Schemas.google)
+    if (hasUsers()) throw new AppError(409, '이미 관리자 계정이 있습니다. 로그인한 뒤 설정 > 내 계정에서 바꿔 주세요.')
+    return c.json(saveGoogleConfig(ctx, body, '첫 설정'))
+  })
+
+  api.get('/auth/google/start', (c) => {
+    const asked = c.req.query('purpose') as GooglePurpose | undefined
+    const purpose: GooglePurpose = asked && GOOGLE_PURPOSES.includes(asked) ? asked : 'login'
+    // state 쿠키가 리디렉션 URI와 같은 주소에 붙어야 하므로, 다른 주소(예: 127.0.0.1)로 들어왔으면 PUBLIC_URL 쪽으로 한 번 옮긴다.
+    if (new URL(c.req.url).host !== new URL(ctx.baseUrl).host && !c.req.query('moved')) {
+      return c.redirect(`${ctx.baseUrl}/api/auth/google/start?purpose=${purpose}&moved=1`, 302)
+    }
+    const user = sessionUser(ctx.db, getCookie(c, SESSION_COOKIE))
+    if (purpose === 'setup' && hasUsers()) return c.redirect(googleBack('setup', 'google_error=setup_done'), 302)
+    if (purpose === 'login' && user) return c.redirect('/', 302)
+    if (purpose === 'link' && !user) return c.redirect(googleBack('login', 'google_error=session'), 302)
+    try {
+      const { url, state } = startGoogle(ctx, purpose, user?.id ?? null)
+      setCookie(c, GOOGLE_STATE_COOKIE, state, { httpOnly: true, sameSite: 'Lax', secure: options.secureCookie, path: GOOGLE_COOKIE_PATH, maxAge: 600 })
+      return c.redirect(url, 302)
+    } catch (error) {
+      if (error instanceof GoogleFlowError) return c.redirect(googleBack(purpose, `google_error=${error.code}`), 302)
+      throw error
+    }
+  })
+
+  api.get('/auth/google/callback', async (c) => {
+    const cookieState = getCookie(c, GOOGLE_STATE_COOKIE)
+    deleteCookie(c, GOOGLE_STATE_COOKIE, { path: GOOGLE_COOKIE_PATH })
+    try {
+      const result = await finishGoogle(ctx, { state: c.req.query('state'), code: c.req.query('code'), error: c.req.query('error') }, cookieState)
+      if (result.purpose === 'link') return c.redirect(googleBack('link', 'google=linked'), 302)
+      startSession(c, result.userId)
+      return c.redirect('/', 302)
+    } catch (error) {
+      if (error instanceof GoogleFlowError) return c.redirect(googleBack(error.purpose, `google_error=${error.code}`), 302)
+      throw error
+    }
+  })
+
   // 여기부터는 로그인이 필요하다.
   api.use('*', async (c, next) => {
     const user = sessionUser(ctx.db, getCookie(c, SESSION_COOKIE))
@@ -238,7 +292,9 @@ export function createApp(ctx: Ctx, options: { secureCookie: boolean }) {
     const body = await readBody(c, Schemas.password)
     const me = c.get('user')
     const row = ctx.db.get<{ pw_hash: string }>('SELECT pw_hash FROM users WHERE id = ?', me.id)
-    if (!row || !(await verifyPassword(body.current, row.pw_hash))) throw new AppError(400, '지금 비밀번호가 맞지 않습니다.')
+    if (!row) throw new AppError(401, '로그인이 필요합니다.')
+    // Google로만 만든 계정(비밀번호 없음)은 지금 비밀번호 없이 새로 만든다.
+    if (row.pw_hash && !(await verifyPassword(body.current, row.pw_hash))) throw new AppError(400, '지금 비밀번호가 맞지 않습니다.')
     ctx.db.run('UPDATE users SET pw_hash = ? WHERE id = ?', await hashPassword(body.next), me.id)
     // 다른 기기의 로그인은 끊고 지금 기기만 새로 로그인한다.
     ctx.db.run('DELETE FROM sessions WHERE user_id = ?', me.id)
@@ -394,6 +450,15 @@ export function createApp(ctx: Ctx, options: { secureCookie: boolean }) {
     return c.json(await insights(ctx, brand.id, resolveRange(body.from, body.to, brand.timezone)))
   })
   api.post('/ai/reply', async (c) => c.json(await suggestReply(ctx, (await readBody(c, Schemas.aiReply)).inbox_id)))
+
+  // Google 로그인 설정과 내 계정 연결
+  api.get('/google', (c) => c.json(googleStatus(ctx)))
+  api.put('/google', async (c) => c.json(saveGoogleConfig(ctx, await readBody(c, Schemas.google), actor(c))))
+  api.delete('/google', (c) => c.json(removeGoogleConfig(ctx, actor(c))))
+  api.delete('/me/google', (c) => {
+    unlinkGoogle(ctx, c.get('user'))
+    return c.json({ ok: true })
+  })
 
   // API 키·MCP
   api.get('/keys', (c) => c.json(listApiKeys(ctx.db)))

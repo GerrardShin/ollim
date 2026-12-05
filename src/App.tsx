@@ -32,7 +32,7 @@ export function App() {
           <Pending error={error} retry={refetch} />
         </div>
       ) : state.setupNeeded ? (
-        <Setup />
+        <Setup state={state} />
       ) : !state.user ? (
         <Login state={state} />
       ) : (

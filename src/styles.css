@@ -687,6 +687,55 @@ hr {
   font-size: 13px;
 }
 
+/* Google 로그인 버튼과 설정 입력칸(로그인·첫 설정·내 계정에서 함께 쓴다) */
+.google-btn {
+  gap: 10px;
+  font-weight: 600;
+}
+
+.google-config {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.google-config > .btn {
+  align-self: flex-start;
+}
+
+.google-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding-left: 20px;
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.google-steps a {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.google-redirect {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 8px 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+
+.google-redirect code {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .btn-icon {
   width: 36px;
   padding: 0;

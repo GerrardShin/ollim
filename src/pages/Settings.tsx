@@ -3,9 +3,10 @@ import type { FormEvent } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { Building2, Check, Database, Info, KeyRound, Plus, Save, Sparkles, Trash2, UserRound } from 'lucide-react'
 import { offsetLabel } from '../../server/time.ts'
-import type { Brand, BrandInput } from '../../server/types.ts'
-import { useAction, useBrand } from '../lib.ts'
-import { Field, Modal, PageHead, Tabs, confirmDialog } from '../ui.tsx'
+import type { Brand, BrandInput, GoogleStatus } from '../../server/types.ts'
+import { GoogleButton, GoogleConfigForm, GoogleMark, useGoogleResult } from '../google.tsx'
+import { useAction, useApi, useBrand } from '../lib.ts'
+import { CopyButton, Field, Modal, PageHead, Tabs, confirmDialog } from '../ui.tsx'
 import './Settings.css'
 
 // ───────────── 브랜드 입력 도구(첫 브랜드 화면에서도 쓴다) ─────────────
@@ -117,7 +118,8 @@ type Tab = 'brand' | 'account' | 'about'
 
 export function SettingsPage() {
   const [params, setParams] = useSearchParams()
-  const [tab, setTab] = useState<Tab>('brand')
+  // Google 계정 연결을 마치고 돌아오면 ?tab=account 로 내 계정 탭을 연다.
+  const [tab, setTab] = useState<Tab>(params.get('tab') === 'account' ? 'account' : 'brand')
   const [creating, setCreating] = useState(params.get('new') === 'brand')
 
   // 메뉴의 '새 브랜드'는 ?new=brand로 이 화면을 연다.
@@ -303,6 +305,8 @@ function CreateBrandModal({ onClose }: { onClose: () => void }) {
 
 function AccountTab() {
   const { state } = useBrand()
+  // Google 계정으로 만든 관리자는 비밀번호가 없다. 그때는 '지금 비밀번호' 없이 새로 만든다.
+  const hasPassword = state.user?.has_password ?? true
   const [form, setForm] = useState({ current: '', next: '', confirm: '' })
   const [error, setError] = useState('')
   const change = useAction(() => setForm({ current: '', next: '', confirm: '' }))
@@ -311,60 +315,74 @@ function AccountTab() {
     event.preventDefault()
     if (form.next.length < 8) return setError('새 비밀번호는 8자 이상으로 정해 주세요.')
     if (form.next !== form.confirm) return setError('새 비밀번호 확인이 일치하지 않습니다.')
-    if (form.next === form.current) return setError('지금 쓰는 비밀번호와 다른 비밀번호로 정해 주세요.')
+    if (hasPassword && form.next === form.current) return setError('지금 쓰는 비밀번호와 다른 비밀번호로 정해 주세요.')
     setError('')
-    change.mutate({ method: 'POST', path: '/me/password', body: { current: form.current, next: form.next }, done: '비밀번호를 바꿨습니다.' })
+    change.mutate({
+      method: 'POST',
+      path: '/me/password',
+      body: { current: hasPassword ? form.current : '', next: form.next },
+      done: hasPassword ? '비밀번호를 바꿨습니다.' : '비밀번호를 만들었습니다.',
+    })
   }
 
   return (
     <div className="st-layout">
-      <form className="card" onSubmit={submit}>
-        <div className="card-head">
-          <div>
-            <h3 className="card-title row">
-              <KeyRound size={17} /> 비밀번호 바꾸기
-            </h3>
-            <p className="card-sub">바꾼 뒤에도 지금 로그인은 그대로 유지됩니다.</p>
+      <div className="st-stack">
+        <GoogleCard />
+        <form className="card" onSubmit={submit}>
+          <div className="card-head">
+            <div>
+              <h3 className="card-title row">
+                <KeyRound size={17} /> {hasPassword ? '비밀번호 바꾸기' : '비밀번호 만들기'}
+              </h3>
+              <p className="card-sub">
+                {hasPassword
+                  ? '바꾼 뒤에도 지금 로그인은 그대로 유지됩니다.'
+                  : '지금은 Google로만 로그인합니다. 비밀번호도 만들어 두면 Google 쪽에 문제가 생겨도 로그인할 수 있습니다.'}
+              </p>
+            </div>
           </div>
-        </div>
-        <Field label="지금 비밀번호" htmlFor="st-pw-current">
-          <input
-            id="st-pw-current"
-            className="input"
-            type="password"
-            autoComplete="current-password"
-            required
-            value={form.current}
-            onChange={(event) => setForm({ ...form, current: event.target.value })}
-          />
-        </Field>
-        <Field label="새 비밀번호" htmlFor="st-pw-next" hint="8자 이상으로 정해 주세요.">
-          <input
-            id="st-pw-next"
-            className="input"
-            type="password"
-            autoComplete="new-password"
-            required
-            value={form.next}
-            onChange={(event) => setForm({ ...form, next: event.target.value })}
-          />
-        </Field>
-        <Field label="새 비밀번호 확인" htmlFor="st-pw-confirm">
-          <input
-            id="st-pw-confirm"
-            className="input"
-            type="password"
-            autoComplete="new-password"
-            required
-            value={form.confirm}
-            onChange={(event) => setForm({ ...form, confirm: event.target.value })}
-          />
-        </Field>
-        {error && <p className="field-error" style={{ marginTop: 12 }} role="alert">{error}</p>}
-        <button className="btn btn-primary" style={{ marginTop: 18 }} disabled={change.isPending}>
-          {change.isPending ? '바꾸는 중…' : '비밀번호 바꾸기'}
-        </button>
-      </form>
+          {hasPassword && (
+            <Field label="지금 비밀번호" htmlFor="st-pw-current">
+              <input
+                id="st-pw-current"
+                className="input"
+                type="password"
+                autoComplete="current-password"
+                required
+                value={form.current}
+                onChange={(event) => setForm({ ...form, current: event.target.value })}
+              />
+            </Field>
+          )}
+          <Field label="새 비밀번호" htmlFor="st-pw-next" hint="8자 이상으로 정해 주세요.">
+            <input
+              id="st-pw-next"
+              className="input"
+              type="password"
+              autoComplete="new-password"
+              required
+              value={form.next}
+              onChange={(event) => setForm({ ...form, next: event.target.value })}
+            />
+          </Field>
+          <Field label="새 비밀번호 확인" htmlFor="st-pw-confirm">
+            <input
+              id="st-pw-confirm"
+              className="input"
+              type="password"
+              autoComplete="new-password"
+              required
+              value={form.confirm}
+              onChange={(event) => setForm({ ...form, confirm: event.target.value })}
+            />
+          </Field>
+          {error && <p className="field-error" style={{ marginTop: 12 }} role="alert">{error}</p>}
+          <button className="btn btn-primary" style={{ marginTop: 18 }} disabled={change.isPending}>
+            {change.isPending ? '저장 중…' : hasPassword ? '비밀번호 바꾸기' : '비밀번호 만들기'}
+          </button>
+        </form>
+      </div>
       <section className="card">
         <div className="card-head">
           <div>
@@ -381,6 +399,93 @@ function AccountTab() {
         </dl>
       </section>
     </div>
+  )
+}
+
+/** 내 계정의 Google 연결과, 올림 전체의 Google 로그인 설정(클라이언트 ID·보안 비밀번호) */
+function GoogleCard() {
+  const { state } = useBrand()
+  const status = useApi<GoogleStatus>('/google').data
+  const result = useGoogleResult()
+  const action = useAction()
+  const user = state.user
+
+  const unlink = async () => {
+    const ok = await confirmDialog({
+      title: 'Google 연결을 끊을까요?',
+      message: '다음부터는 이메일과 비밀번호로 로그인합니다. 언제든 다시 연결할 수 있습니다.',
+      confirmLabel: '연결 끊기',
+      danger: true,
+    })
+    if (ok) action.mutate({ method: 'DELETE', path: '/me/google', done: 'Google 연결을 끊었습니다.' })
+  }
+
+  const removeConfig = async () => {
+    const ok = await confirmDialog({
+      title: 'Google 로그인 설정을 지울까요?',
+      message: '로그인 화면에서 Google 로그인 버튼이 사라집니다. 연결해 둔 Google 계정은 그대로 남아 다시 설정하면 바로 쓸 수 있습니다.',
+      confirmLabel: '설정 지우기',
+      danger: true,
+    })
+    if (ok) action.mutate({ method: 'DELETE', path: '/google', done: 'Google 로그인 설정을 지웠습니다.' })
+  }
+
+  return (
+    <section className="card">
+      <div className="card-head">
+        <div>
+          <h3 className="card-title row">
+            <GoogleMark size={17} /> Google 로그인
+          </h3>
+          <p className="card-sub">
+            Google 계정으로 올림에 로그인합니다. 여기서 연결한 Google 계정이나, 올림 계정과 이메일이 같은 Google 계정만 들어올 수 있습니다.
+          </p>
+        </div>
+      </div>
+      {result.linked && <p className="st-ok" role="status">Google 계정을 연결했습니다. 다음부터 'Google로 로그인'을 쓸 수 있습니다.</p>}
+      {result.error && <p className="field-error st-gap" role="alert">{result.error}</p>}
+      <dl className="st-facts st-gap">
+        <dt>내 계정</dt>
+        <dd>
+          {user?.google_email ? (
+            <span className="row">
+              <span className="ellipsis">{user.google_email} 연결됨</span>
+              <button type="button" className="btn btn-sm" onClick={unlink} disabled={!user.has_password || action.isPending}>
+                연결 끊기
+              </button>
+            </span>
+          ) : status?.enabled ? (
+            <GoogleButton purpose="link" className="btn-sm">
+              Google 계정 연결
+            </GoogleButton>
+          ) : (
+            <span className="muted small">아래에서 Google 로그인을 먼저 설정해 주세요.</span>
+          )}
+        </dd>
+        {status?.enabled && (
+          <>
+            <dt>클라이언트 ID</dt>
+            <dd className="mono ellipsis" title={status.client_id ?? ''}>{status.client_id}</dd>
+            <dt>설정 위치</dt>
+            <dd className="small">{status.source === 'env' ? '환경 변수(GOOGLE_CLIENT_ID·GOOGLE_CLIENT_SECRET)' : '이 화면(보안 비밀번호는 암호화해 저장)'}</dd>
+            <dt>리디렉션 URI</dt>
+            <dd className="row">
+              <code className="mono ellipsis">{status.redirect_uri}</code>
+              <CopyButton text={status.redirect_uri} />
+            </dd>
+          </>
+        )}
+      </dl>
+      {user?.google_email && !user.has_password && (
+        <p className="small muted st-gap">비밀번호가 없어서 연결을 끊을 수 없습니다. 아래에서 비밀번호를 먼저 만들어 주세요.</p>
+      )}
+      {status && !status.enabled && <GoogleConfigForm path="/google" redirectUri={status.redirect_uri} />}
+      {status?.enabled && status.source === 'settings' && (
+        <button type="button" className="btn btn-sm btn-danger" onClick={removeConfig} disabled={action.isPending}>
+          설정 지우기
+        </button>
+      )}
+    </section>
   )
 }
 

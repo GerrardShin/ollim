@@ -76,6 +76,26 @@
   border-color: var(--critical-soft);
 }
 
+.st-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.st-gap {
+  margin: 0 0 16px;
+}
+
+.st-ok {
+  margin: 0 0 16px;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--good-soft);
+  color: var(--good-text);
+  font-size: 13px;
+}
+
 @media (max-width: 1000px) {
   .st-layout {
     grid-template-columns: minmax(0, 1fr);

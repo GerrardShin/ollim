@@ -10,8 +10,12 @@ CREATE TABLE IF NOT EXISTS users (
   id INTEGER PRIMARY KEY,
   email TEXT NOT NULL UNIQUE COLLATE NOCASE,
   name TEXT NOT NULL,
+  -- 빈 값이면 비밀번호 없이 Google로만 로그인하는 계정이다
   pw_hash TEXT NOT NULL,
-  created_at INTEGER NOT NULL
+  created_at INTEGER NOT NULL,
+  -- 묶은 Google 계정의 고유 번호(sub)와 그 계정 이메일
+  google_sub TEXT,
+  google_email TEXT
 );
 
 CREATE TABLE IF NOT EXISTS sessions (
@@ -269,6 +273,22 @@ export class Db {
     // 웹 서버와 MCP(stdio) 프로세스가 같은 파일을 함께 쓰므로 WAL과 대기 시간을 켠다.
     this.raw.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON; PRAGMA synchronous = NORMAL;')
     this.raw.exec(SCHEMA)
+    this.migrate()
+  }
+
+  /** 예전에 만든 DB에 새로 생긴 열을 더한다. 새로 만든 DB는 SCHEMA에 이미 들어 있다. */
+  private migrate() {
+    const columns = new Set((this.raw.prepare("SELECT name FROM pragma_table_info('users')").all() as { name: string }[]).map((c) => c.name))
+    for (const column of ['google_sub', 'google_email']) {
+      if (columns.has(column)) continue
+      try {
+        this.raw.exec(`ALTER TABLE users ADD COLUMN ${column} TEXT`)
+      } catch (error) {
+        // 웹 서버와 MCP(stdio)가 동시에 열면 다른 쪽이 먼저 더했을 수 있다.
+        if (!String(error).includes('duplicate column')) throw error
+      }
+    }
+    this.raw.exec('CREATE UNIQUE INDEX IF NOT EXISTS users_google_sub ON users (google_sub) WHERE google_sub IS NOT NULL')
   }
 
   private statement(sql: string): StatementSync {

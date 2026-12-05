@@ -116,8 +116,22 @@ data/             app.db, demo.db, media/, secret.key (git에 넣지 않음)
 | `PUBLIC_URL` | 바깥에서 들어오는 주소(스마트 링크·MCP 안내에 씀) | `http://localhost:포트` |
 | `COOKIE_SECURE` | HTTPS 뒤에서 `1`로 | 꺼짐 |
 | `OLLIM_SECRET` | 비밀값 암호화 열쇠(없으면 `data/secret.key`) | 없음 |
+| `GOOGLE_CLIENT_ID`·`GOOGLE_CLIENT_SECRET` | Google 로그인 OAuth 클라이언트(화면에서 넣어도 됨) | 없음 |
 | `ANTHROPIC_API_KEY` | Claude API 키 | 없음 |
 | `OLLIM_AI_MODEL` | AI 모델 | `claude-opus-5-5` |
+
+## Google 로그인
+
+올림 계정에 Google 계정으로 로그인할 수 있습니다. 이메일·비밀번호 로그인과 함께 쓸 수 있습니다.
+
+1. [Google Cloud 콘솔](https://console.cloud.google.com/auth/clients)에서 프로젝트를 만들고 Google 인증 플랫폼을 시작합니다. 대상은 '외부'로 하고, 테스트 사용자에 로그인할 Google 계정을 넣습니다.
+2. 클라이언트 만들기 → 유형 '웹 애플리케이션' → 승인된 리디렉션 URI에 `http://localhost:4400/api/auth/google/callback`을 넣습니다. `PUBLIC_URL`을 바꿨다면 그 주소 뒤에 `/api/auth/google/callback`을 붙입니다.
+3. 클라이언트 ID와 보안 비밀번호를 **설정 > 내 계정 > Google 로그인**에 넣습니다. 관리자가 없는 첫 설정 화면에서도 넣을 수 있고, 환경 변수 `GOOGLE_CLIENT_ID`·`GOOGLE_CLIENT_SECRET`로 줘도 됩니다.
+4. **Google 계정 연결**을 누르거나, 올림 계정과 같은 이메일의 Google 계정으로 로그인하면 두 계정이 묶입니다.
+
+- 이미 있는 올림 사용자만 들어올 수 있습니다. 모르는 Google 계정으로 로그인해도 사용자가 새로 생기지 않습니다(관리자가 아직 없을 때 첫 관리자를 만드는 경우만 예외).
+- 승인 코드 흐름에 PKCE, 브라우저 쿠키에 묶은 state, nonce를 씁니다. 보안 비밀번호는 암호화해 저장하고 화면에 다시 보여 주지 않습니다.
+- Google 계정으로 만든 관리자는 비밀번호가 없습니다. 내 계정에서 비밀번호를 만들어 두면 Google 쪽에 문제가 생겨도 로그인할 수 있습니다.
 
 ## 보안
 
