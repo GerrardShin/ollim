@@ -2,6 +2,42 @@
 
 올림의 버전별 바뀐 점입니다. 최신 버전이 맨 위에 있습니다.
 
+## 0.3.0 — 2026-12-06
+
+### 새 기능
+
+- **앱 안의 AI로 Grok 고르기**: AI · MCP 화면에서 앱 안의 AI를 Claude(Anthropic)와 Grok(xAI) 중에서 고를 수 있습니다. 문구 초안·다듬기, 성과 인사이트, 답장 초안, 리포트 요약이 모두 고른 AI로 동작합니다.
+- **Grok 모델 고르기**: `grok-4.7`(xAI의 가장 뛰어난 모델, 기본)과 `grok-4.3`(값이 더 싼 모델) 중에서 고릅니다.
+- **AI마다 따로 API 키**: Claude 키와 xAI 키를 따로 저장하고 지웁니다. 둘 다 넣어 두고 필요할 때 바꿔 쓸 수 있습니다.
+- 활동 기록에 어떤 모델이 썼는지 남습니다(예: `AI · Grok 4.7`).
+
+### 보안·개인정보
+
+- xAI 키도 Claude 키와 같은 방식(AES-256-GCM)으로 암호화해 저장하고, 화면과 API 응답에 다시 보여 주지 않습니다.
+- Grok 요청은 `store: false`로 보내 xAI 쪽에 요청과 응답이 보관되지 않게 합니다.
+- 설정 > 정보에 'AI 기능을 쓸 때만 그 작업에 필요한 내용을 고른 AI 회사로 보낸다'는 안내를 적었습니다.
+- 저장한 키를 풀 수 없을 때(암호화 열쇠가 바뀌었을 때) '키를 다시 넣어 주세요'라고 알립니다. 전에는 연결된 것처럼 보였습니다.
+
+### 바뀐 점
+
+- Grok은 xAI Responses API(`POST https://api.x.ai/v1/responses`)에 엄격한 JSON 스키마(`text.format`)를 붙여 부르고, 받은 답을 같은 스키마로 한 번 더 검사합니다. 연결 오류와 xAI 서버 오류(5xx)는 두 번까지 다시 보냅니다.
+- 새 API `PUT /api/ai/settings {provider, model?}`가 생겼고, `PUT·DELETE /api/ai/key`가 `provider`를 받습니다(주지 않으면 Claude). `/api/state`와 `/api/ai/status`의 `ai`에 `provider`·`model_label`·`providers` 등이 추가됐습니다.
+- 새 환경 변수: `XAI_API_KEY`, `OLLIM_GROK_MODEL`, `OLLIM_AI_PROVIDER`(`claude` 또는 `grok`).
+- 화면 곳곳에 'Claude'로 고정돼 있던 안내 문구를 지금 고른 AI 이름으로 바꿨습니다.
+- AI를 고른 적이 없으면 키가 있는 쪽을 씁니다(둘 다 있거나 둘 다 없으면 Claude). 기존 사용자는 그대로 Claude를 씁니다.
+
+### 업데이트 방법
+
+1. 올림 서버 창을 닫습니다.
+2. 새 코드를 받은 뒤 `npm run build`를 직접 실행합니다(`start.cmd`는 화면 파일이 없을 때만 빌드합니다).
+3. `start.cmd`로 다시 켭니다.
+4. Grok을 쓰려면 xAI 콘솔(https://console.x.ai)에서 API 키를 만들고, AI · MCP 화면에서 Grok을 고른 뒤 키를 넣습니다.
+
+### 알려진 한계
+
+- 실제 xAI API 키로는 아직 불러 보지 않았습니다. xAI 공식 문서의 요청 형식을 따랐고, 가짜 xAI 서버로 요청 모양·응답 처리·오류 안내를 자동 테스트했습니다.
+- xAI 문서에 오류 응답 형식과 API 키 모양이 적혀 있지 않아, 흔한 오류 형식을 모두 받아 안내하고 키는 넓게(빈칸·특수문자만 막고) 받습니다.
+
 ## 0.2.0 — 2026-12-06
 
 ### 새 기능
