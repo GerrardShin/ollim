@@ -765,7 +765,7 @@ export function Composer({ post, defaultAt, live, onSaved, onReplace, onClose }:
                 <button type="button" className="link-btn" onClick={() => void goTo('/ai')}>
                   AI · MCP
                 </button>{' '}
-                화면에서 Claude API 키를 넣어 주세요.
+                화면에서 쓸 AI(Claude 또는 Grok)를 고르고 API 키를 넣어 주세요.
               </p>
             )}
             {aiMode === 'compose' && (
@@ -982,7 +982,7 @@ function ComposePanel({ busy, needAccounts, onSubmit, onCancel }: {
   const [hashtags, setHashtags] = useState(true)
   return (
     <div className="cp-ai">
-      <Field label="무엇에 대해 쓸까요?" htmlFor="cp-brief" hint="Claude가 선택한 계정마다 글자 수 제한과 브랜드 말투에 맞춰 초안을 씁니다.">
+      <Field label="무엇에 대해 쓸까요?" htmlFor="cp-brief" hint="AI가 선택한 계정마다 글자 수 제한과 브랜드 말투에 맞춰 초안을 씁니다.">
         <textarea
           id="cp-brief"
           className="textarea"

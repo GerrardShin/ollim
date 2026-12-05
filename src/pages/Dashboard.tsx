@@ -429,7 +429,7 @@ function InsightsCard() {
     <section className="card">
       <CardHead
         title="AI 인사이트"
-        sub="Claude가 이 기간의 숫자를 읽고 정리합니다"
+        sub={`AI(${state.ai.model_label})가 이 기간의 숫자를 읽고 정리합니다`}
         action={
           result && !busy ? (
             <button className="btn btn-ghost btn-sm" onClick={() => void run()}>
@@ -442,7 +442,7 @@ function InsightsCard() {
         <div className="notice accent">
           <Sparkles size={16} />
           <div>
-            Claude API 키를 등록하면 AI가 잘된 점·살펴볼 점·다음에 해 볼 일을 정리해 드립니다. <Link to="/ai">AI 설정으로 가기</Link>
+            {state.ai.provider_label} API 키를 등록하면 AI가 잘된 점·살펴볼 점·다음에 해 볼 일을 정리해 드립니다. <Link to="/ai">AI 설정으로 가기</Link>
           </div>
         </div>
       ) : busy ? (
@@ -473,7 +473,7 @@ function InsightsCard() {
       ) : (
         <div className="stack" style={{ alignItems: 'flex-start' }}>
           <p className="small muted">
-            {rangeLabel(range)}의 성과를 바탕으로 잘된 점과 다음 제안을 만듭니다. 누를 때마다 Claude API를 한 번 호출합니다.
+            {rangeLabel(range)}의 성과를 바탕으로 잘된 점과 다음 제안을 만듭니다. 누를 때마다 {state.ai.provider_label} API를 한 번 호출합니다.
           </p>
           <button className="btn btn-primary btn-sm" onClick={() => void run()}>
             <Sparkles size={14} /> 인사이트 만들기

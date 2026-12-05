@@ -423,7 +423,7 @@ function Detail({ item, onBack, onMark, onUpdated }: {
             className="btn btn-sm"
             onClick={draftWithAi}
             disabled={!state.ai.available || drafting || blocked}
-            title={state.ai.available ? undefined : 'AI · MCP 화면에서 Claude API 키를 넣으면 쓸 수 있습니다.'}
+            title={state.ai.available ? undefined : `AI · MCP 화면에서 ${state.ai.provider_label} API 키를 넣으면 쓸 수 있습니다.`}
           >
             {drafting ? <Spinner size={14} /> : <Sparkles size={14} />} AI 답장 초안
           </button>
@@ -433,7 +433,7 @@ function Detail({ item, onBack, onMark, onUpdated }: {
         </div>
         {!state.ai.available && (
           <p className="tiny muted" style={{ marginTop: 6 }}>
-            AI 답장 초안을 쓰려면 <Link to="/ai">AI · MCP</Link> 화면에서 Claude API 키를 넣어 주세요.
+            AI 답장 초안을 쓰려면 <Link to="/ai">AI · MCP</Link> 화면에서 {state.ai.provider_label} API 키를 넣어 주세요.
           </p>
         )}
       </div>

@@ -53,7 +53,8 @@
 // DELETE /reports/:id
 //
 // GET    /ai/status                          → AiStatus
-// PUT    /ai/key {apiKey} · DELETE /ai/key   Claude API 키 저장·삭제
+// PUT    /ai/settings {provider, model?}     → AiStatus  (앱 안의 AI로 쓸 제공자 claude|grok와 모델 고르기)
+// PUT    /ai/key {provider?, apiKey} · DELETE /ai/key?provider=  → AiStatus  (AI API 키 저장·삭제, provider 기본값 claude)
 // POST   /ai/compose  ComposeRequest         → ComposeResult
 // POST   /ai/improve  ImproveRequest         → { text: string }
 // POST   /ai/insights {brand_id,from,to}     → InsightResult
@@ -96,11 +97,57 @@ export interface GoogleStatus {
   redirect_uri: string
 }
 
-export interface AiStatus {
+/** 앱 안의 AI 기능을 맡길 회사. claude = Anthropic, grok = xAI */
+export type AiProvider = 'claude' | 'grok'
+
+export interface AiModelOption {
+  id: string
+  label: string
+  note: string
+}
+
+export interface AiProviderStatus {
+  id: AiProvider
+  /** 'Claude' · 'Grok' */
+  label: string
+  /** 'Anthropic' · 'xAI' */
+  vendor: string
+  /** 키가 있고 풀 수 있어 바로 쓸 수 있는지 */
   available: boolean
   /** 키를 어디서 읽었는지 */
   source: 'env' | 'settings' | null
+  /** 저장한 키를 풀 수 없음(암호화 열쇠가 바뀌었을 때). 키를 다시 넣어야 한다 */
+  key_unreadable: boolean
+  /** 이 제공자로 쓸 모델 */
   model: string
+  model_label: string
+  /** 환경 변수로 모델을 정해 화면에서 못 바꾸는지 */
+  model_locked: boolean
+  /** 화면에서 고를 수 있는 모델 */
+  models: AiModelOption[]
+  /** 키를 줄 수 있는 환경 변수 이름 */
+  key_env: string
+  /** 입력칸에 보여 줄 키 모양. 예: 'xai-…' */
+  key_example: string
+  /** 키를 만드는 곳 */
+  console_url: string
+}
+
+export interface AiStatus {
+  /** 지금 고른 제공자의 키가 있어 AI 기능을 쓸 수 있는지 */
+  available: boolean
+  /** 지금 쓰는 제공자 */
+  provider: AiProvider
+  /** 화면 문구에 쓰는 제공자 이름. 예: 'Grok' */
+  provider_label: string
+  /** OLLIM_AI_PROVIDER 환경 변수로 정해 화면에서 못 바꾸는지 */
+  provider_locked: boolean
+  /** 지금 제공자의 키를 어디서 읽었는지 */
+  source: 'env' | 'settings' | null
+  /** 지금 쓰는 모델 ID와 이름 */
+  model: string
+  model_label: string
+  providers: AiProviderStatus[]
 }
 
 export interface AppState {
@@ -511,7 +558,7 @@ export interface ReportInput {
   from: DateStr
   to: DateStr
   account_ids: ID[]
-  /** Claude로 요약을 붙일지 */
+  /** 앱 안의 AI(Claude 또는 Grok)로 요약을 붙일지 */
   ai_summary: boolean
 }
 

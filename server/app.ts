@@ -9,7 +9,7 @@ import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
 import { secureHeaders } from 'hono/secure-headers'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import { z } from 'zod'
-import { aiStatus, compose, improve, insights, removeAiKey, saveAiKey, suggestReply } from './ai.ts'
+import { AI_PROVIDERS, AI_PROVIDER_IDS, aiStatus, compose, improve, insights, removeAiKey, saveAiChoice, saveAiKey, suggestReply } from './ai.ts'
 import { accountAnalytics, brandOverview, competitorComparison, linkStats, listPosts, resolveRange } from './analytics.ts'
 import {
   SESSION_COOKIE, SESSION_DAYS, callerFromApiKey, checkLoginAllowed, clearLoginFailures, createApiKey, createSession, endSession, hashPassword,
@@ -75,7 +75,8 @@ const Schemas = {
     items: z.array(z.object({ id: ID.optional(), label: z.string().max(80), url: z.string().max(2000), active: z.boolean() })).max(30),
   }),
   report: z.object({ title: z.string().max(80), from: z.string(), to: z.string(), account_ids: z.array(ID).max(50), ai_summary: z.boolean() }),
-  aiKey: z.object({ apiKey: z.string().max(300) }),
+  aiKey: z.object({ apiKey: z.string().max(300), provider: z.enum(AI_PROVIDER_IDS).default('claude') }),
+  aiChoice: z.object({ provider: z.enum(AI_PROVIDER_IDS), model: z.string().max(100).optional() }),
   google: z.object({ client_id: z.string().max(300), client_secret: z.string().max(300) }),
   compose: z.object({ brand_id: ID, brief: z.string().max(3000), account_ids: z.array(ID).max(20), tone: z.string().max(100).optional(), include_hashtags: z.boolean().optional() }),
   improve: z.object({ brand_id: ID, text: z.string().max(10_000), network: z.enum(NETWORK_IDS).optional(), instruction: z.string().max(500) }),
@@ -420,7 +421,8 @@ export function createApp(ctx: Ctx, options: { secureCookie: boolean }) {
   api.get('/brands/:id/reports', (c) => c.json(listReports(ctx, idParam(c))))
   api.post('/brands/:id/reports', async (c) => {
     const body = await readBody(c, Schemas.report)
-    if (body.ai_summary && !aiStatus(ctx).available) throw new AppError(400, 'AI 요약을 넣으려면 먼저 Claude API 키를 설정해 주세요.')
+    const ai = aiStatus(ctx)
+    if (body.ai_summary && !ai.available) throw new AppError(400, `AI 요약을 넣으려면 먼저 AI · MCP 화면에서 ${ai.provider_label} API 키를 설정해 주세요.`)
     return c.json(await createReport(ctx, idParam(c), body, actor(c)))
   })
   api.get('/reports/:id', (c) => c.json(getReport(ctx, idParam(c))))
@@ -432,14 +434,25 @@ export function createApp(ctx: Ctx, options: { secureCookie: boolean }) {
 
   // AI
   api.get('/ai/status', (c) => c.json(aiStatus(ctx)))
+  api.put('/ai/settings', async (c) => {
+    const body = await readBody(c, Schemas.aiChoice)
+    saveAiChoice(ctx, body)
+    const status = aiStatus(ctx)
+    logActivity(ctx, actor(c), 'AI 모델 고르기', `${status.provider_label} · ${status.model_label}`)
+    return c.json(status)
+  })
   api.put('/ai/key', async (c) => {
-    saveAiKey(ctx, (await readBody(c, Schemas.aiKey)).apiKey)
-    logActivity(ctx, actor(c), 'Claude API 키 저장')
+    const body = await readBody(c, Schemas.aiKey)
+    saveAiKey(ctx, body.provider, body.apiKey)
+    logActivity(ctx, actor(c), `${AI_PROVIDERS[body.provider].label} API 키 저장`)
     return c.json(aiStatus(ctx))
   })
   api.delete('/ai/key', (c) => {
-    removeAiKey(ctx)
-    logActivity(ctx, actor(c), 'Claude API 키 삭제')
+    const asked = c.req.query('provider') ?? 'claude'
+    const provider = AI_PROVIDER_IDS.find((id) => id === asked)
+    if (!provider) throw new AppError(400, '알 수 없는 AI 제공자입니다.')
+    removeAiKey(ctx, provider)
+    logActivity(ctx, actor(c), `${AI_PROVIDERS[provider].label} API 키 삭제`)
     return c.json(aiStatus(ctx))
   })
   api.post('/ai/compose', async (c) => c.json(await compose(ctx, await readBody(c, Schemas.compose))))

@@ -1,5 +1,9 @@
-// Claude API로 하는 AI 기능: 문구 초안·다듬기, 성과 인사이트, 답장 초안, 리포트 요약.
-// 모두 요청 한 번으로 끝나는 작업이라 Messages API를 직접 부른다(에이전트 루프는 MCP를 쓰는 Claude 쪽이 맡는다).
+// 올림 화면 안의 AI 기능: 문구 초안·다듬기, 성과 인사이트, 답장 초안, 리포트 요약.
+// AI 제공자는 Claude(Anthropic)와 Grok(xAI) 중에서 고른다. 모두 요청 한 번으로 끝나는 작업이라
+// 각 회사의 API를 직접 부른다(여러 단계를 스스로 하는 일은 MCP로 연결한 AI 비서 쪽이 맡는다).
+// - Claude: Messages API + 구조화된 출력(betaZodOutputFormat). 안전 분류기가 거절하면 서버 쪽 폴백.
+// - Grok: Responses API(POST https://api.x.ai/v1/responses) + text.format json_schema(strict).
+//   store: false로 보내 요청·응답이 xAI 쪽에 보관되지 않게 하고, 받은 JSON은 같은 zod 스키마로 다시 검사한다.
 
 import Anthropic from '@anthropic-ai/sdk'
 import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod'
@@ -10,41 +14,207 @@ import type { BrandRow, Ctx } from './domain.ts'
 import { inboxItem } from './inbox.ts'
 import { NETWORKS, POST_KIND_LABELS, countChars } from './networks.ts'
 import { WEEKDAYS_KO } from './time.ts'
-import type { AiStatus, ComposeRequest, ComposeResult, ImproveRequest, Insight, InsightResult, Range, ReportData } from './types.ts'
+import type {
+  AiModelOption, AiProvider, AiProviderStatus, AiStatus, ComposeRequest, ComposeResult, ImproveRequest, Insight, InsightResult, Range, ReportData,
+} from './types.ts'
 
-export const AI_MODEL = process.env.OLLIM_AI_MODEL || 'claude-opus-5-5'
-const KEY_SETTING = 'anthropic_api_key'
+// ───────────── 제공자와 모델 ─────────────
+
+interface ProviderSpec {
+  label: string
+  vendor: string
+  /** 키를 줄 수 있는 환경 변수 */
+  keyEnv: string
+  /** 화면에서 넣은 키를 암호화해 두는 settings 키 */
+  keySetting: string
+  /** 모델을 고정하는 환경 변수(있으면 화면에서 못 바꾼다) */
+  modelEnv: string
+  modelSetting: string
+  /** 화면에서 고를 수 있는 모델. 첫 번째가 기본값 */
+  models: AiModelOption[]
+  keyPattern: RegExp
+  keyExample: string
+  consoleUrl: string
+}
+
+export const AI_PROVIDERS: Record<AiProvider, ProviderSpec> = {
+  claude: {
+    label: 'Claude',
+    vendor: 'Anthropic',
+    keyEnv: 'ANTHROPIC_API_KEY',
+    keySetting: 'anthropic_api_key',
+    modelEnv: 'OLLIM_AI_MODEL',
+    modelSetting: 'ai_model_claude',
+    models: [{ id: 'claude-opus-5-5', label: 'Claude Opus 5.5', note: 'Anthropic의 가장 뛰어난 모델' }],
+    keyPattern: /^sk-ant-[A-Za-z0-9_-]{20,}$/,
+    keyExample: 'sk-ant-…',
+    consoleUrl: 'https://console.anthropic.com/settings/keys',
+  },
+  grok: {
+    label: 'Grok',
+    vendor: 'xAI',
+    keyEnv: 'XAI_API_KEY',
+    keySetting: 'xai_api_key',
+    modelEnv: 'OLLIM_GROK_MODEL',
+    modelSetting: 'ai_model_grok',
+    models: [
+      { id: 'grok-4.7', label: 'Grok 4.7', note: 'xAI의 가장 뛰어난 모델' },
+      { id: 'grok-4.3', label: 'Grok 4.3', note: '값이 더 싼 모델' },
+    ],
+    // 보통 xai- 로 시작하지만 공식 문서에 형식이 적혀 있지 않아 넓게 받는다(공백·특수문자만 막는다).
+    keyPattern: /^[A-Za-z0-9_-]{20,300}$/,
+    keyExample: 'xai-…',
+    consoleUrl: 'https://console.x.ai',
+  },
+}
+
+export const AI_PROVIDER_IDS = ['claude', 'grok'] as const satisfies readonly AiProvider[]
+const PROVIDER_SETTING = 'ai_provider'
+const isProvider = (value: unknown): value is AiProvider => typeof value === 'string' && value in AI_PROVIDERS
+const envValue = (name: string) => process.env[name]?.trim() || ''
+
+/** 저장한 키를 읽는다. 키가 없거나 암호화 열쇠가 바뀌어 풀 수 없으면 null */
+function storedKey(ctx: Ctx, provider: AiProvider): string | null {
+  const blob = ctx.db.setting(AI_PROVIDERS[provider].keySetting)
+  return blob ? ctx.secrets.decryptJson<string>(blob) : null
+}
+
+function modelOf(ctx: Ctx, provider: AiProvider): { model: string; label: string; locked: boolean } {
+  const spec = AI_PROVIDERS[provider]
+  const labelOf = (id: string) => spec.models.find((m) => m.id === id)?.label ?? id
+  const fromEnv = envValue(spec.modelEnv)
+  if (fromEnv) return { model: fromEnv, label: labelOf(fromEnv), locked: true }
+  const saved = ctx.db.setting(spec.modelSetting)
+  const model = saved && spec.models.some((m) => m.id === saved) ? saved : spec.models[0].id
+  return { model, label: labelOf(model), locked: false }
+}
+
+/** 지금 쓰는 제공자. 환경 변수 → 화면에서 고른 값 → 키가 있는 쪽(둘 다 있거나 없으면 Claude) 순서로 정한다. */
+export function activeProvider(ctx: Ctx): { provider: AiProvider; locked: boolean } {
+  const fromEnv = envValue('OLLIM_AI_PROVIDER').toLowerCase()
+  if (isProvider(fromEnv)) return { provider: fromEnv, locked: true }
+  const saved = ctx.db.setting(PROVIDER_SETTING)
+  if (isProvider(saved)) return { provider: saved, locked: false }
+  const has = (p: AiProvider) => !!envValue(AI_PROVIDERS[p].keyEnv) || !!ctx.db.setting(AI_PROVIDERS[p].keySetting)
+  return { provider: !has('claude') && has('grok') ? 'grok' : 'claude', locked: false }
+}
+
+function providerStatus(ctx: Ctx, provider: AiProvider): AiProviderStatus {
+  const spec = AI_PROVIDERS[provider]
+  const fromEnv = !!envValue(spec.keyEnv)
+  const stored = !fromEnv && !!ctx.db.setting(spec.keySetting)
+  const unreadable = stored && storedKey(ctx, provider) === null
+  const model = modelOf(ctx, provider)
+  return {
+    id: provider,
+    label: spec.label,
+    vendor: spec.vendor,
+    available: fromEnv || (stored && !unreadable),
+    source: fromEnv ? 'env' : stored ? 'settings' : null,
+    key_unreadable: unreadable,
+    model: model.model,
+    model_label: model.label,
+    model_locked: model.locked,
+    models: spec.models,
+    key_env: spec.keyEnv,
+    key_example: spec.keyExample,
+    console_url: spec.consoleUrl,
+  }
+}
 
 export function aiStatus(ctx: Ctx): AiStatus {
-  if (process.env.ANTHROPIC_API_KEY) return { available: true, source: 'env', model: AI_MODEL }
-  if (ctx.db.setting(KEY_SETTING)) return { available: true, source: 'settings', model: AI_MODEL }
-  return { available: false, source: null, model: AI_MODEL }
+  const { provider, locked } = activeProvider(ctx)
+  const providers = AI_PROVIDER_IDS.map((id) => providerStatus(ctx, id))
+  const current = providers.find((p) => p.id === provider)!
+  return {
+    available: current.available,
+    provider,
+    provider_label: current.label,
+    provider_locked: locked,
+    source: current.source,
+    model: current.model,
+    model_label: current.model_label,
+    providers,
+  }
 }
 
-export function saveAiKey(ctx: Ctx, key: string) {
+/** 활동 기록에 남길 이름. 예: 'AI · Grok 4.7' */
+function aiActor(ctx: Ctx): string {
+  const { provider } = activeProvider(ctx)
+  return `AI · ${modelOf(ctx, provider).label}`
+}
+
+export function saveAiKey(ctx: Ctx, provider: AiProvider, key: string) {
+  const spec = AI_PROVIDERS[provider]
   const clean = key.trim()
-  if (!/^sk-ant-[A-Za-z0-9_-]{20,}$/.test(clean)) throw new AppError(400, 'Claude API 키는 sk-ant- 로 시작합니다. 키를 다시 확인해 주세요.')
-  ctx.db.setSetting(KEY_SETTING, ctx.secrets.encryptJson(clean))
+  if (!spec.keyPattern.test(clean)) {
+    throw new AppError(400, provider === 'claude'
+      ? 'Claude API 키는 sk-ant- 로 시작합니다. 키를 다시 확인해 주세요.'
+      : 'xAI API 키를 확인해 주세요. 보통 xai- 로 시작하고, 앞뒤 공백 없이 그대로 붙여 넣어야 합니다.')
+  }
+  ctx.db.setSetting(spec.keySetting, ctx.secrets.encryptJson(clean))
 }
 
-export function removeAiKey(ctx: Ctx) {
-  ctx.db.setSetting(KEY_SETTING, null)
+export function removeAiKey(ctx: Ctx, provider: AiProvider) {
+  ctx.db.setSetting(AI_PROVIDERS[provider].keySetting, null)
 }
+
+/** 쓸 제공자와 그 제공자의 모델을 고른다. */
+export function saveAiChoice(ctx: Ctx, input: { provider: AiProvider; model?: string }) {
+  const active = activeProvider(ctx)
+  if (active.locked && input.provider !== active.provider) {
+    throw new AppError(409, `환경 변수 OLLIM_AI_PROVIDER로 ${AI_PROVIDERS[active.provider].label}를 쓰도록 정해 두어 화면에서 바꿀 수 없습니다.`)
+  }
+  const spec = AI_PROVIDERS[input.provider]
+  if (input.model !== undefined) {
+    if (envValue(spec.modelEnv)) throw new AppError(409, `환경 변수 ${spec.modelEnv}로 모델을 정해 두어 화면에서 바꿀 수 없습니다.`)
+    if (!spec.models.some((m) => m.id === input.model)) throw new AppError(400, `${spec.label}에서 고를 수 없는 모델입니다.`)
+  }
+  ctx.db.tx(() => {
+    if (input.model !== undefined) ctx.db.setSetting(spec.modelSetting, input.model)
+    ctx.db.setSetting(PROVIDER_SETTING, input.provider)
+  })
+}
+
+function apiKey(ctx: Ctx, provider: AiProvider): string {
+  const spec = AI_PROVIDERS[provider]
+  const key = envValue(spec.keyEnv) || storedKey(ctx, provider)
+  if (key) return key
+  throw new AppError(400, ctx.db.setting(spec.keySetting)
+    ? `저장한 ${spec.label} API 키를 풀 수 없습니다(암호화 열쇠가 바뀌었을 수 있습니다). AI · MCP 화면에서 키를 다시 넣어 주세요.`
+    : `${spec.label} API 키가 없습니다. AI · MCP 화면에서 키를 넣어 주세요.`)
+}
+
+interface AskOptions<S extends z.ZodType> {
+  system: string
+  prompt: string
+  schema: S
+  effort: 'low' | 'medium' | 'high'
+  maxTokens?: number
+}
+
+/** 구조화된 답(JSON)을 받는 한 번의 요청. 지금 고른 제공자로 보낸다. */
+async function ask<S extends z.ZodType>(ctx: Ctx, options: AskOptions<S>): Promise<z.infer<S>> {
+  const { provider } = activeProvider(ctx)
+  const { model } = modelOf(ctx, provider)
+  return provider === 'grok' ? askGrok(ctx, model, options) : askClaude(ctx, model, options)
+}
+
+// ───────────── Claude ─────────────
 
 let cached: { key: string; client: Anthropic } | null = null
 
-function client(ctx: Ctx): Anthropic {
-  const key = process.env.ANTHROPIC_API_KEY || ctx.secrets.decryptJson<string>(ctx.db.setting(KEY_SETTING) ?? '')
-  if (!key) throw new AppError(400, 'Claude API 키가 없습니다. AI · MCP 화면에서 키를 넣어 주세요.')
+function claudeClient(ctx: Ctx): Anthropic {
+  const key = apiKey(ctx, 'claude')
   if (cached?.key !== key) cached = { key, client: new Anthropic({ apiKey: key, maxRetries: 2, timeout: 180_000 }) }
   return cached.client
 }
 
-function explain(error: unknown): AppError {
+function explainClaude(error: unknown, model: string): AppError {
   if (error instanceof AppError) return error
   if (error instanceof Anthropic.AuthenticationError) return new AppError(400, 'Claude API 키가 올바르지 않습니다. AI · MCP 화면에서 키를 확인해 주세요.')
   if (error instanceof Anthropic.PermissionDeniedError) return new AppError(400, '이 API 키로는 이 모델을 쓸 수 없습니다.')
-  if (error instanceof Anthropic.NotFoundError) return new AppError(400, `모델(${AI_MODEL})을 찾을 수 없습니다. OLLIM_AI_MODEL 설정을 확인해 주세요.`)
+  if (error instanceof Anthropic.NotFoundError) return new AppError(400, `모델(${model})을 찾을 수 없습니다. OLLIM_AI_MODEL 설정을 확인해 주세요.`)
   if (error instanceof Anthropic.RateLimitError) return new AppError(429, 'Claude API 사용 한도에 걸렸습니다. 잠시 뒤에 다시 시도해 주세요.')
   if (error instanceof Anthropic.BadRequestError) return new AppError(400, `Claude API가 요청을 거절했습니다: ${error.message}`)
   if (error instanceof Anthropic.APIConnectionError) return new AppError(502, 'Claude API에 연결하지 못했습니다. 인터넷 연결을 확인해 주세요.')
@@ -52,15 +222,12 @@ function explain(error: unknown): AppError {
   return new AppError(500, `AI 처리 중 오류가 났습니다: ${(error as Error).message}`)
 }
 
-/**
- * 구조화된 답(JSON)을 받는 한 번의 요청.
- * 안전 분류기가 거절하면 서버 쪽에서 다른 모델로 이어 받도록 폴백(fallbacks: 'default')을 켜 둔다.
- */
-async function ask<S extends z.ZodType>(ctx: Ctx, options: { system: string; prompt: string; schema: S; effort: 'low' | 'medium' | 'high'; maxTokens?: number }): Promise<z.infer<S>> {
+/** 안전 분류기가 거절하면 서버 쪽에서 다른 모델로 이어 받도록 폴백(fallbacks: 'default')을 켜 둔다. */
+async function askClaude<S extends z.ZodType>(ctx: Ctx, model: string, options: AskOptions<S>): Promise<z.infer<S>> {
   let response
   try {
-    response = await client(ctx).beta.messages.parse({
-      model: AI_MODEL,
+    response = await claudeClient(ctx).beta.messages.parse({
+      model,
       max_tokens: options.maxTokens ?? 8000,
       betas: ['server-side-fallback-2026-07-01'],
       fallbacks: 'default',
@@ -69,12 +236,108 @@ async function ask<S extends z.ZodType>(ctx: Ctx, options: { system: string; pro
       messages: [{ role: 'user', content: options.prompt }],
     })
   } catch (error) {
-    throw explain(error)
+    throw explainClaude(error, model)
   }
   if (response.stop_reason === 'refusal') throw new AppError(422, 'AI가 이 요청을 처리하지 않았습니다. 내용을 바꿔 다시 시도해 주세요.')
   if (response.stop_reason === 'max_tokens') throw new AppError(502, 'AI 응답이 너무 길어 중간에 끊겼습니다. 요청을 줄여 다시 시도해 주세요.')
   if (!response.parsed_output) throw new AppError(502, 'AI 응답을 해석하지 못했습니다. 다시 시도해 주세요.')
   return response.parsed_output as z.infer<S>
+}
+
+// ───────────── Grok(xAI) ─────────────
+
+const XAI_RESPONSES_URL = 'https://api.x.ai/v1/responses'
+/** reasoning.effort(low·medium·high)를 받는 모델. 그 밖의 모델(환경 변수로 정한 모델)에는 보내지 않는다. */
+const GROK_REASONING_MODELS = new Set(['grok-4.7', 'grok-4.6', 'grok-4.5', 'grok-4.3'])
+const RETRY_DELAYS = [500, 1500]
+
+interface XaiResponse {
+  status?: string
+  incomplete_details?: { reason?: string } | null
+  output?: { type?: string; content?: { type?: string; text?: string; refusal?: string }[] }[]
+  error?: unknown
+  message?: unknown
+  code?: unknown
+}
+
+/** xAI 오류 본문의 모양이 문서에 없어 흔한 모양을 모두 살펴 사람이 읽을 이유를 꺼낸다. */
+function xaiErrorText(data: XaiResponse | null): string {
+  const error = data?.error
+  const text = typeof error === 'string'
+    ? error
+    : error && typeof error === 'object' && 'message' in error ? (error as { message?: unknown }).message : data?.message ?? data?.code
+  return String(text ?? '').trim().slice(0, 300) || '자세한 이유 없음'
+}
+
+function explainGrok(status: number, data: XaiResponse | null, model: string): AppError {
+  const detail = xaiErrorText(data)
+  if (status === 401) return new AppError(400, 'xAI API 키가 올바르지 않습니다. AI · MCP 화면에서 키를 확인해 주세요.')
+  if (status === 403) return new AppError(400, `이 xAI API 키로는 쓸 수 없습니다. 키 권한이나 크레딧을 확인해 주세요. (${detail})`)
+  if (status === 404) return new AppError(400, `Grok 모델(${model})을 찾을 수 없습니다. AI · MCP 화면에서 다른 모델을 골라 주세요.`)
+  if (status === 429) return new AppError(429, 'xAI API 사용 한도에 걸렸거나 크레딧이 부족합니다. 잠시 뒤에 다시 시도해 주세요.')
+  if (status >= 400 && status < 500) return new AppError(400, `xAI API가 요청을 거절했습니다: ${detail}`)
+  return new AppError(502, `xAI API 오류(${status}): ${detail}`)
+}
+
+async function askGrok<S extends z.ZodType>(ctx: Ctx, model: string, options: AskOptions<S>): Promise<z.infer<S>> {
+  const key = apiKey(ctx, 'grok')
+  const schema = z.toJSONSchema(options.schema) as Record<string, unknown>
+  delete schema.$schema
+  const body = JSON.stringify({
+    model,
+    input: [
+      { role: 'system', content: options.system },
+      { role: 'user', content: options.prompt },
+    ],
+    text: { format: { type: 'json_schema', name: 'ollim_result', schema, strict: true } },
+    ...(GROK_REASONING_MODELS.has(model) && { reasoning: { effort: options.effort } }),
+    max_output_tokens: options.maxTokens ?? 8000,
+    // 브랜드·고객 글이 담긴 요청이라 xAI 쪽에 보관하지 않게 한다(기본은 30일 보관).
+    store: false,
+  })
+
+  let response: Response | null = null
+  let data: XaiResponse | null = null
+  // 연결 오류와 5xx는 잠깐 쉬었다가 두 번까지 다시 보낸다. 키·모델·한도 문제(4xx)는 다시 보내도 같으므로 바로 알린다.
+  for (let attempt = 0; ; attempt++) {
+    try {
+      response = await fetch(XAI_RESPONSES_URL, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json', accept: 'application/json' },
+        body,
+        signal: AbortSignal.timeout(180_000),
+      })
+      data = (await response.json().catch(() => null)) as XaiResponse | null
+      if (response.status < 500 || attempt >= RETRY_DELAYS.length) break
+    } catch (error) {
+      if (attempt >= RETRY_DELAYS.length) {
+        throw new AppError(502, (error as Error).name === 'TimeoutError'
+          ? 'Grok 응답이 너무 오래 걸려 멈췄습니다. 다시 시도해 주세요.'
+          : 'xAI API에 연결하지 못했습니다. 인터넷 연결을 확인해 주세요.')
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, RETRY_DELAYS[attempt]))
+  }
+
+  if (!response!.ok) throw explainGrok(response!.status, data, model)
+  if (data?.status === 'incomplete') {
+    throw data.incomplete_details?.reason === 'content_filter'
+      ? new AppError(422, 'AI가 이 요청을 처리하지 않았습니다. 내용을 바꿔 다시 시도해 주세요.')
+      : new AppError(502, 'AI 응답이 너무 길어 중간에 끊겼습니다. 요청을 줄여 다시 시도해 주세요.')
+  }
+  const parts = data?.output?.find((item) => item.type === 'message')?.content ?? []
+  if (parts.some((part) => part.type === 'refusal')) throw new AppError(422, 'AI가 이 요청을 처리하지 않았습니다. 내용을 바꿔 다시 시도해 주세요.')
+  const text = parts.filter((part) => part.type === 'output_text').map((part) => part.text ?? '').join('')
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(text)
+  } catch {
+    throw new AppError(502, 'AI 응답을 해석하지 못했습니다. 다시 시도해 주세요.')
+  }
+  // strict 모드라도 받은 값은 같은 스키마로 한 번 더 검사한다.
+  const checked = options.schema.safeParse(parsed)
+  if (!checked.success) throw new AppError(502, 'AI 응답이 약속한 형식과 달랐습니다. 다시 시도해 주세요.')
+  return checked.data
 }
 
 function brandSystem(brand: BrandRow): string {
@@ -132,7 +395,7 @@ export async function compose(ctx: Ctx, request: ComposeRequest): Promise<Compos
   const over = drafts.filter((d) => countChars(d.network, d.text) > NETWORKS[d.network].maxChars)
   const note = [result.note.trim(), over.length ? `${over.map((d) => NETWORKS[d.network].label).join(', ')} 문구가 글자 수 제한을 넘었습니다. 줄여 주세요.` : '']
     .filter(Boolean).join(' ')
-  logActivity(ctx, 'AI', '문구 초안 작성', excerpt(brief), brand.id)
+  logActivity(ctx, aiActor(ctx), '문구 초안 작성', excerpt(brief), brand.id)
   return { drafts, note }
 }
 
@@ -156,7 +419,7 @@ export async function improve(ctx: Ctx, request: ImproveRequest): Promise<{ text
     '요청대로 고친 문구 전체를 text에 넣어 주세요.',
   ].join('\n')
   const result = await ask(ctx, { system: brandSystem(brand), prompt, schema: TextSchema, effort: 'low' })
-  logActivity(ctx, 'AI', '문구 다듬기', instruction.slice(0, 60), brand.id)
+  logActivity(ctx, aiActor(ctx), '문구 다듬기', instruction.slice(0, 60), brand.id)
   return { text: result.text.trim() }
 }
 
@@ -214,7 +477,7 @@ export async function insights(ctx: Ctx, brandId: number, range: Range): Promise
   const digest = analyticsDigest(ctx, brandId, range)
   const prompt = `기간: ${range.from} ~ ${range.to}\n\n<data>\n${JSON.stringify(digest)}\n</data>\n\n이 데이터로 인사이트를 3~5개 써 주세요.`
   const result = await ask(ctx, { system: INSIGHT_SYSTEM, prompt, schema: InsightSchema, effort: 'medium' })
-  logActivity(ctx, 'AI', '성과 인사이트', `${range.from} ~ ${range.to}`, brandId)
+  logActivity(ctx, aiActor(ctx), '성과 인사이트', `${range.from} ~ ${range.to}`, brandId)
   return { insights: result.insights.slice(0, 6) as Insight[], generated_at: Date.now() }
 }
 
@@ -244,6 +507,6 @@ export async function suggestReply(ctx: Ctx, inboxId: number): Promise<{ text: s
     `짧고 친절하게, 브랜드 가이드를 지켜 ${Math.min(info.maxChars, 500)}자 이내로 씁니다. 모르는 사실은 약속하지 말고 확인해서 안내하겠다고 씁니다.`,
   ].join('\n')
   const result = await ask(ctx, { system: brandSystem(brand), prompt, schema: TextSchema, effort: 'low', maxTokens: 4000 })
-  logActivity(ctx, 'AI', '답장 초안', `@${item.author_handle}`, brand.id)
+  logActivity(ctx, aiActor(ctx), '답장 초안', `@${item.author_handle}`, brand.id)
   return { text: result.text.trim() }
 }

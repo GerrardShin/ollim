@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { FormEvent } from 'react'
 import { AlertTriangle, Bot, CheckCircle2, KeyRound, MessageSquareText, Plus, ShieldCheck, Sparkles, Trash2 } from 'lucide-react'
-import type { ActivityRow, AiStatus, ApiKeyRow, McpInfo } from '../../server/types.ts'
+import type { ActivityRow, AiProvider, AiProviderStatus, AiStatus, ApiKeyRow, McpInfo } from '../../server/types.ts'
 import { dateTimeLabel, relativeTime, useAction, useApi, useBrand } from '../lib.ts'
 import { CopyButton, Empty, Field, Modal, PageHead, Pending, Tabs, confirmDialog } from '../ui.tsx'
 import './Ai.css'
@@ -29,10 +29,10 @@ export function AiPage() {
     <>
       <PageHead
         title="AI · MCP"
-        sub="Claude로 글쓰기와 분석을 돕고, MCP로 Claude 같은 AI 비서가 올림을 직접 다루게 합니다."
+        sub="Claude나 Grok으로 글쓰기와 분석을 돕고, MCP로 AI 비서가 올림을 직접 다루게 합니다."
       />
       <div className="ai-layout">
-        <ClaudeCard />
+        <AiModelCard />
         <McpCard />
       </div>
       <KeysCard />
@@ -44,32 +44,19 @@ export function AiPage() {
   )
 }
 
-// ───────────── Claude API 키 ─────────────
+// ───────────── 앱 안의 AI: Claude·Grok 고르기와 API 키 ─────────────
 
-function ClaudeCard() {
+function AiModelCard() {
   const { data: status, error, refetch } = useApi<AiStatus>('/ai/status')
-  const [apiKey, setApiKey] = useState('')
-  const [formError, setFormError] = useState('')
-  const save = useAction(() => setApiKey(''))
-  const remove = useAction()
+  const choose = useAction<AiStatus>()
 
-  const submit = (event: FormEvent) => {
-    event.preventDefault()
-    const key = apiKey.trim()
-    if (!key) return setFormError('API 키를 붙여 넣어 주세요.')
-    if (!key.startsWith('sk-ant-')) return setFormError('Claude API 키는 보통 sk-ant- 로 시작합니다. 다시 확인해 주세요.')
-    setFormError('')
-    save.mutate({ method: 'PUT', path: '/ai/key', body: { apiKey: key }, done: 'Claude API 키를 저장했습니다.' })
-  }
-
-  const deleteKey = async () => {
-    const ok = await confirmDialog({
-      title: '저장한 Claude API 키를 지울까요?',
-      message: '지우면 문구 초안, 인사이트, 답장 초안, 리포트 요약 같은 AI 기능을 쓸 수 없습니다. MCP 연결은 그대로 쓸 수 있습니다.',
-      confirmLabel: '키 지우기',
-      danger: true,
+  const pick = (provider: AiProvider, model?: string) => {
+    choose.mutate({
+      method: 'PUT',
+      path: '/ai/settings',
+      body: model ? { provider, model } : { provider },
+      done: model ? '모델을 바꿨습니다.' : '쓸 AI를 바꿨습니다.',
     })
-    if (ok) remove.mutate({ method: 'DELETE', path: '/ai/key', done: 'Claude API 키를 지웠습니다.' })
   }
 
   return (
@@ -77,18 +64,18 @@ function ClaudeCard() {
       <div className="card-head">
         <div>
           <h3 className="card-title row">
-            <Sparkles size={17} /> 앱 안의 AI (Claude)
+            <Sparkles size={17} /> 앱 안의 AI
           </h3>
-          <p className="card-sub">올림 화면 안에서 쓰는 AI 기능입니다.</p>
+          <p className="card-sub">올림 화면 안에서 쓰는 AI 기능입니다. Claude와 Grok 중에서 고를 수 있습니다.</p>
         </div>
         {status &&
           (status.available ? (
             <span className="badge badge-good">
-              <CheckCircle2 /> 연결됨
+              <CheckCircle2 /> {status.model_label}
             </span>
           ) : (
             <span className="badge badge-warning">
-              <AlertTriangle /> 연결 안 됨
+              <AlertTriangle /> 키 없음
             </span>
           ))}
       </div>
@@ -102,66 +89,152 @@ function ClaudeCard() {
             <li><strong>인박스</strong> 댓글·멘션에 브랜드 말투로 답장 초안</li>
             <li><strong>리포트</strong> 리포트 맨 앞에 붙는 요약</li>
           </ul>
-          <dl className="ai-facts">
-            <dt>사용 모델</dt>
-            <dd className="mono">{status.model}</dd>
-            <dt>키 위치</dt>
-            <dd>
-              {status.source === 'env'
-                ? '환경 변수 ANTHROPIC_API_KEY 사용 중'
-                : status.source === 'settings'
-                  ? '이 화면에서 저장한 키 사용 중'
-                  : '아직 키가 없습니다'}
-            </dd>
-          </dl>
-          {status.source === 'env' ? (
-            <div className="notice">
-              <ShieldCheck size={16} />
-              <span>서버를 실행한 환경의 ANTHROPIC_API_KEY를 쓰고 있습니다. 다른 키로 바꾸려면 환경 변수를 바꾼 뒤 올림을 다시 실행해 주세요.</span>
-            </div>
-          ) : status.source === 'settings' ? (
-            <div className="row wrap">
-              <span className="small muted grow">키는 이 PC의 올림 데이터에 암호화되어 저장되어 있습니다.</span>
-              <button className="btn btn-danger btn-sm" onClick={deleteKey} disabled={remove.isPending}>
-                <Trash2 size={14} /> 키 지우기
-              </button>
-            </div>
-          ) : (
-            <form onSubmit={submit}>
-              <Field
-                label="Claude API 키"
-                htmlFor="ai-key"
-                error={formError || undefined}
-                hint={
-                  <>
-                    <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener noreferrer">
-                      Claude Console
-                    </a>
-                    에서 만들 수 있습니다. 쓴 만큼 Anthropic에서 요금이 청구됩니다.
-                  </>
-                }
-              >
-                <div className="row">
+          <div role="radiogroup" aria-label="쓸 AI">
+            {status.providers.map((provider) => {
+              const on = provider.id === status.provider
+              return (
+                <label key={provider.id} className={`ai-scope${on ? ' on' : ''}`}>
                   <input
-                    id="ai-key"
-                    className="input mono grow"
-                    type="password"
-                    autoComplete="off"
-                    placeholder="sk-ant-…"
-                    value={apiKey}
-                    onChange={(event) => setApiKey(event.target.value)}
+                    type="radio"
+                    name="ai-provider"
+                    checked={on}
+                    disabled={choose.isPending || (status.provider_locked && !on)}
+                    onChange={() => pick(provider.id)}
                   />
-                  <button className="btn btn-primary" disabled={save.isPending}>
-                    {save.isPending ? '저장 중…' : '저장'}
-                  </button>
-                </div>
-              </Field>
-              <p className="tiny muted" style={{ marginTop: 8 }}>키는 이 PC의 올림 데이터에 암호화해 저장하고, 화면에 다시 보여 주지 않습니다.</p>
-            </form>
-          )}
+                  <span>
+                    <strong className="small">
+                      {provider.label} <span className="muted">· {provider.vendor}</span>
+                    </strong>
+                    <span className="tiny muted">
+                      {provider.available
+                        ? `키 연결됨 · ${provider.model_label}`
+                        : provider.key_unreadable
+                          ? '저장한 키를 풀 수 없습니다. 키를 다시 넣어 주세요.'
+                          : '키 없음'}
+                    </span>
+                  </span>
+                </label>
+              )
+            })}
+            {status.provider_locked && (
+              <p className="tiny muted" style={{ marginTop: 8 }}>환경 변수 OLLIM_AI_PROVIDER로 정해 두어 화면에서 바꿀 수 없습니다.</p>
+            )}
+          </div>
+          <ProviderSettings
+            key={status.provider}
+            provider={status.providers.find((p) => p.id === status.provider)!}
+            busy={choose.isPending}
+            onModel={(model) => pick(status.provider, model)}
+          />
         </div>
       )}
     </section>
+  )
+}
+
+/** 고른 제공자의 모델과 API 키 */
+function ProviderSettings({ provider, busy, onModel }: { provider: AiProviderStatus; busy: boolean; onModel: (model: string) => void }) {
+  const [apiKey, setApiKey] = useState('')
+  const [formError, setFormError] = useState('')
+  const save = useAction(() => setApiKey(''))
+  const remove = useAction()
+  const canPickModel = provider.models.length > 1 && !provider.model_locked
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault()
+    const key = apiKey.trim()
+    if (!key) return setFormError('API 키를 붙여 넣어 주세요.')
+    if (/\s/.test(key)) return setFormError('키 안에 빈칸이 있습니다. 다시 복사해 붙여 넣어 주세요.')
+    if (provider.id === 'claude' && !key.startsWith('sk-ant-')) return setFormError('Claude API 키는 보통 sk-ant- 로 시작합니다. 다시 확인해 주세요.')
+    setFormError('')
+    save.mutate({ method: 'PUT', path: '/ai/key', body: { provider: provider.id, apiKey: key }, done: `${provider.label} API 키를 저장했습니다.` })
+  }
+
+  const deleteKey = async () => {
+    const ok = await confirmDialog({
+      title: `저장한 ${provider.label} API 키를 지울까요?`,
+      message: '지우면 이 AI로 문구 초안, 인사이트, 답장 초안, 리포트 요약을 쓸 수 없습니다. MCP 연결은 그대로 쓸 수 있습니다.',
+      confirmLabel: '키 지우기',
+      danger: true,
+    })
+    if (ok) remove.mutate({ method: 'DELETE', path: `/ai/key?provider=${provider.id}`, done: `${provider.label} API 키를 지웠습니다.` })
+  }
+
+  return (
+    <>
+      <dl className="ai-facts">
+        <dt>모델</dt>
+        <dd>
+          {canPickModel ? (
+            <select className="select" value={provider.model} disabled={busy} aria-label={`${provider.label} 모델`} onChange={(event) => onModel(event.target.value)}>
+              {provider.models.map((model) => (
+                <option key={model.id} value={model.id}>
+                  {model.label} — {model.note}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <span className="mono">{provider.model}</span>
+          )}
+          {provider.model_locked && <span className="tiny muted"> (환경 변수로 정함)</span>}
+        </dd>
+        <dt>키 위치</dt>
+        <dd>
+          {provider.source === 'env'
+            ? `환경 변수 ${provider.key_env} 사용 중`
+            : provider.source === 'settings'
+              ? provider.key_unreadable
+                ? '저장한 키를 풀 수 없습니다'
+                : '이 화면에서 저장한 키 사용 중'
+              : '아직 키가 없습니다'}
+        </dd>
+      </dl>
+      {provider.source === 'env' ? (
+        <div className="notice">
+          <ShieldCheck size={16} />
+          <span>서버를 실행한 환경의 {provider.key_env}를 쓰고 있습니다. 다른 키로 바꾸려면 환경 변수를 바꾼 뒤 올림을 다시 실행해 주세요.</span>
+        </div>
+      ) : provider.source === 'settings' && !provider.key_unreadable ? (
+        <div className="row wrap">
+          <span className="small muted grow">키는 이 PC의 올림 데이터에 암호화되어 저장되어 있습니다.</span>
+          <button className="btn btn-danger btn-sm" onClick={deleteKey} disabled={remove.isPending}>
+            <Trash2 size={14} /> 키 지우기
+          </button>
+        </div>
+      ) : (
+        <form onSubmit={submit}>
+          <Field
+            label={`${provider.label} API 키`}
+            htmlFor="ai-key"
+            error={formError || undefined}
+            hint={
+              <>
+                <a href={provider.console_url} target="_blank" rel="noopener noreferrer">
+                  {provider.vendor} 콘솔
+                </a>
+                에서 만들 수 있습니다. 쓴 만큼 {provider.vendor}에서 요금이 청구됩니다.
+              </>
+            }
+          >
+            <div className="row">
+              <input
+                id="ai-key"
+                className="input mono grow"
+                type="password"
+                autoComplete="off"
+                placeholder={provider.key_example}
+                value={apiKey}
+                onChange={(event) => setApiKey(event.target.value)}
+              />
+              <button className="btn btn-primary" disabled={save.isPending}>
+                {save.isPending ? '저장 중…' : '저장'}
+              </button>
+            </div>
+          </Field>
+          <p className="tiny muted" style={{ marginTop: 8 }}>키는 이 PC의 올림 데이터에 암호화해 저장하고, 화면에 다시 보여 주지 않습니다.</p>
+        </form>
+      )}
+    </>
   )
 }
 

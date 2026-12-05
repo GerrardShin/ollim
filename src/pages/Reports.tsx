@@ -192,10 +192,10 @@ function CreateReportModal({ onClose }: { onClose: () => void }) {
             </span>
           </label>
           {state.ai.available ? (
-            <span className="hint">Claude가 숫자를 읽고 잘된 점·주의할 점·제안을 정리합니다. 몇 초 더 걸립니다.</span>
+            <span className="hint">AI({state.ai.model_label})가 숫자를 읽고 잘된 점·주의할 점·제안을 정리합니다. 몇 초 더 걸립니다.</span>
           ) : (
             <span className="hint">
-              Claude API 키를 연결하면 쓸 수 있습니다. <Link to="/ai" onClick={onClose}>AI · MCP에서 연결하기</Link>
+              {state.ai.provider_label} API 키를 연결하면 쓸 수 있습니다. <Link to="/ai" onClick={onClose}>AI · MCP에서 연결하기</Link>
             </span>
           )}
         </div>

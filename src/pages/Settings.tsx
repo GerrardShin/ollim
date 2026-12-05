@@ -517,15 +517,15 @@ function AboutTab() {
               {state.demo ? '가상 데이터로 둘러보는 중입니다.' : '실제 데이터를 저장하고 있습니다.'}
             </span>
           </dd>
-          <dt>Claude AI</dt>
+          <dt>앱 안의 AI</dt>
           <dd>
             {state.ai.available ? (
               <span className="badge badge-good">
-                <Sparkles /> 연결됨
+                <Sparkles /> {state.ai.model_label}
               </span>
             ) : (
               <span className="badge badge-warning">
-                <Sparkles /> 연결 안 됨
+                <Sparkles /> {state.ai.provider_label} 키 없음
               </span>
             )}
             <Link to="/ai" className="small" style={{ marginLeft: 8 }}>AI · MCP 설정</Link>
@@ -542,7 +542,8 @@ function AboutTab() {
         </div>
         <p className="small" style={{ lineHeight: 1.7 }}>
           모든 데이터는 이 PC의 올림 폴더 안 <code className="mono">data</code> 폴더에 SQLite 파일(
-          <code className="mono">{state.demo ? 'demo.db' : 'app.db'}</code>)로 저장됩니다. 외부 서버로 보내지 않습니다.
+          <code className="mono">{state.demo ? 'demo.db' : 'app.db'}</code>)로 저장됩니다. 다른 서버에 보관하지 않습니다. AI 기능을 쓸 때만 그 작업에
+          필요한 내용(브랜드 소개, 지표 요약, 글 등)을 고른 AI 회사({state.ai.provider === 'grok' ? 'xAI' : 'Anthropic'})로 보냅니다.
         </p>
         <div className="notice" style={{ marginTop: 12 }}>
           <Info size={16} />

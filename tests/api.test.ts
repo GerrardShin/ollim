@@ -195,6 +195,10 @@ test('리포트: 만들기 → 열기 → 지우기(숫자는 만든 순간 고�
 test('AI: 키가 없으면 상태가 꺼져 있고, 형식이 틀린 키는 받지 않는다', async () => {
   const saved = process.env.ANTHROPIC_API_KEY
   delete process.env.ANTHROPIC_API_KEY
+  // 이 PC에 Grok 키·제공자 환경 변수가 있으면 기본 제공자가 바뀌므로 이 검사 동안만 치운다.
+  const savedGrok = { XAI_API_KEY: process.env.XAI_API_KEY, OLLIM_AI_PROVIDER: process.env.OLLIM_AI_PROVIDER }
+  delete process.env.XAI_API_KEY
+  delete process.env.OLLIM_AI_PROVIDER
   try {
     const status = (await env.call<{ available: boolean; model: string }>('GET', '/api/ai/status')).data
     assert.equal(status.available, false)
@@ -205,5 +209,6 @@ test('AI: 키가 없으면 상태가 꺼져 있고, 형식이 틀린 키는 받�
     assert.match(compose.data.error, /API 키/)
   } finally {
     if (saved) process.env.ANTHROPIC_API_KEY = saved
+    for (const [name, value] of Object.entries(savedGrok)) if (value) process.env[name] = value
   }
 })

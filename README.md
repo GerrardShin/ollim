@@ -2,8 +2,8 @@
 
 **English** · [한국어](#한국어)
 
-Self-hosted social media manager with a built-in MCP server for AI assistants.
-AI 비서용 MCP 서버가 들어 있는 셀프호스팅 소셜 미디어 관리 서비스.
+Self-hosted social media manager with in-app AI (Claude or Grok) and a built-in MCP server for AI assistants.
+앱 안의 AI(Claude 또는 Grok)와 AI 비서용 MCP 서버가 들어 있는 셀프호스팅 소셜 미디어 관리 서비스.
 
 ---
 
@@ -11,7 +11,7 @@ AI 비서용 MCP 서버가 들어 있는 셀프호스팅 소셜 미디어 관리
 
 Ollim brings **post scheduling, analytics, competitor tracking, a unified inbox, link-in-bio pages and reports**
 for many social accounts into one place. Its built-in **MCP server** lets an AI assistant such as Claude read your
-analytics, draft and schedule posts, and reply to comments.
+analytics, draft and schedule posts, and reply to comments. The in-app AI features run on **Claude or Grok** — your choice.
 
 See the [changelog (CHANGELOG.md, Korean)](CHANGELOG.md) for what changed in each version.
 
@@ -39,7 +39,7 @@ See the [changelog (CHANGELOG.md, Korean)](CHANGELOG.md) for what changed in eac
 | Smart link | Edit and preview a link-in-bio page (`/l/<slug>`); views, clicks and click-through rate |
 | Reports | Create period reports with frozen numbers; print or save as PDF; AI summary |
 | Connections | 9 networks (Instagram, Facebook, Threads, X, LinkedIn, TikTok, YouTube, Bluesky, Pinterest) |
-| AI · MCP | Claude API key, MCP setup guide, issue and revoke API keys, recent activity log |
+| AI · MCP | Pick the in-app AI (Claude or Grok) and its model, AI API keys, MCP setup guide, issue and revoke API keys, recent activity log |
 
 Every chart has a "view as table" option. Dark mode and phone screens are supported.
 
@@ -61,13 +61,19 @@ To make another network live, implement `LiveConnector` from `server/connectors/
 
 ### AI
 
-#### In-app AI (Claude API)
+#### In-app AI (Claude or Grok)
 
-Drafts and polishes posts, writes performance insights, drafts replies and summarizes reports. The model is
-`claude-opus-5-5` (change it with `OLLIM_AI_MODEL`). Server-side fallback (`fallbacks: "default"`) is on, so if the
-safety classifier declines a request another model picks it up.
-Enter the key on the **AI · MCP** page or set `ANTHROPIC_API_KEY`. A key entered on the page is stored encrypted in this
-machine's data folder. Anthropic bills you for what you use.
+Drafts and polishes posts, writes performance insights, drafts replies and summarizes reports. Pick the provider and
+the model on the **AI · MCP** page.
+
+| Provider | Models | Key | How it is called |
+|---|---|---|---|
+| Claude (Anthropic) | `claude-opus-5-5` (change it with `OLLIM_AI_MODEL`) | `ANTHROPIC_API_KEY` or the page | Messages API with structured output. Server-side fallback (`fallbacks: "default"`) is on, so if the safety classifier declines a request another model picks it up. |
+| Grok (xAI) | `grok-4.7` (default) or `grok-4.3` (cheaper); `OLLIM_GROK_MODEL` fixes one | `XAI_API_KEY` or the page | Responses API (`https://api.x.ai/v1/responses`) with a strict JSON schema and `store: false`, so xAI does not keep the request. The answer is checked against the same schema again. |
+
+- Until you pick one, Ollim uses whichever provider has a key (Claude when both or neither do). `OLLIM_AI_PROVIDER=claude` or `grok` fixes the choice.
+- A key entered on the page is stored encrypted in this machine's data folder and is never shown again. Each provider bills you for what you use.
+- An AI feature sends only what that task needs (brand description, metric summary, post text, the comment being answered) to the provider you picked.
 
 #### MCP server
 
@@ -120,7 +126,7 @@ You can sign in to Ollim with a Google account, alongside email and password.
 
 ### Security
 
-- Passwords are hashed with scrypt. Social app passwords and the Claude key are encrypted with AES-256-GCM. Only hashes of API keys and sessions are stored.
+- Passwords are hashed with scrypt. Social app passwords, AI API keys (Claude, xAI) and the Google client secret are encrypted with AES-256-GCM. Only hashes of API keys and sessions are stored.
 - State-changing requests need a header only the web app sends (blocks cross-site request forgery), and a Content Security Policy is set. Ten failed sign-ins lock sign-in for 15 minutes.
 - Media URLs received over MCP cannot point at the local network or this machine.
 - To open Ollim from other devices, set `HOST=0.0.0.0` and `PUBLIC_URL`, and run it behind an HTTPS reverse proxy with `COOKIE_SECURE=1`. Create the first admin on this machine first. Demo mode has a public password, so it only listens on this machine.
@@ -136,13 +142,13 @@ server/
   analytics.ts    metrics (engagement rate, best times, hashtags, competitor comparison)
   planner.ts      saving, checking and scheduled publishing of posts
   sync.ts         account and competitor connection and sync    inbox.ts  inbox
-  ai.ts           Claude API features    reports.ts  reports    linkpage.ts  smart link
+  ai.ts           in-app AI (Claude, Grok)    reports.ts  reports    linkpage.ts  smart link
   google.ts       Google sign-in
   connectors/     live connections (bluesky.ts)
   simulate.ts     demo data simulator    demo.ts  demo data
   db.ts auth.ts secrets.ts media.ts time.ts networks.ts types.ts ...
 src/              React app (one screen per menu in pages/)
-tests/            API, MCP (HTTP and stdio) and calculation tests (npm test)
+tests/            API, MCP (HTTP and stdio), Google sign-in, AI and calculation tests (npm test)
 data/             app.db, demo.db, media/, secret.key (not in git)
 ```
 
@@ -157,8 +163,11 @@ data/             app.db, demo.db, media/, secret.key (not in git)
 | `COOKIE_SECURE` | Set to `1` behind HTTPS | off |
 | `OLLIM_SECRET` | Encryption key for secrets (otherwise `data/secret.key`) | none |
 | `GOOGLE_CLIENT_ID` · `GOOGLE_CLIENT_SECRET` | OAuth client for Google sign-in (can also be set on the page) | none |
+| `OLLIM_AI_PROVIDER` | In-app AI provider, `claude` or `grok` (fixes it; otherwise picked on the page) | none |
 | `ANTHROPIC_API_KEY` | Claude API key | none |
-| `OLLIM_AI_MODEL` | AI model | `claude-opus-5-5` |
+| `OLLIM_AI_MODEL` | Claude model | `claude-opus-5-5` |
+| `XAI_API_KEY` | xAI (Grok) API key | none |
+| `OLLIM_GROK_MODEL` | Grok model (fixes it; otherwise picked on the page) | `grok-4.7` |
 
 ### Development
 
@@ -180,7 +189,7 @@ Stack: Node.js 24 (TypeScript run directly, Hono, built-in `node:sqlite`) · Rea
 ## 한국어
 
 여러 소셜 계정의 **게시 예약 · 성과 분석 · 경쟁사 비교 · 인박스 · 스마트 링크 · 리포트**를 한곳에서 다루는 셀프호스팅 서비스입니다.
-**MCP 서버**가 들어 있어 Claude 같은 AI 비서가 올림의 분석을 읽고, 게시물을 초안·예약하고, 댓글에 답장할 수 있습니다.
+**MCP 서버**가 들어 있어 Claude 같은 AI 비서가 올림의 분석을 읽고, 게시물을 초안·예약하고, 댓글에 답장할 수 있습니다. 앱 안의 AI 기능은 **Claude와 Grok** 중에서 골라 씁니다.
 
 버전별 바뀐 점은 [업데이트 노트(CHANGELOG.md)](CHANGELOG.md)에 있습니다.
 
@@ -208,7 +217,7 @@ Stack: Node.js 24 (TypeScript run directly, Hono, built-in `node:sqlite`) · Rea
 | 스마트 링크 | 링크 인 바이오 페이지(`/l/주소`) 편집·미리보기, 조회·클릭·클릭률 통계 |
 | 리포트 | 기간 리포트를 만들어 숫자를 고정 저장, 인쇄·PDF 저장, AI 요약 |
 | 계정 연결 | 네트워크 9개(Instagram, Facebook, Threads, X, LinkedIn, TikTok, YouTube, Bluesky, Pinterest) |
-| AI · MCP | Claude API 키, MCP 연결 안내, API 키 발급·폐기, 최근 활동 기록 |
+| AI · MCP | 앱 안의 AI(Claude 또는 Grok)와 모델 고르기, AI API 키, MCP 연결 안내, API 키 발급·폐기, 최근 활동 기록 |
 
 모든 차트에는 '표로 보기'가 있고, 다크 모드와 휴대폰 화면을 지원합니다.
 
@@ -229,10 +238,18 @@ Stack: Node.js 24 (TypeScript run directly, Hono, built-in `node:sqlite`) · Rea
 
 ### AI
 
-#### 앱 안의 AI (Claude API)
+#### 앱 안의 AI (Claude 또는 Grok)
 
-문구 초안·다듬기, 성과 인사이트, 답장 초안, 리포트 요약을 합니다. 모델은 `claude-opus-5-5`이고(`OLLIM_AI_MODEL`로 바꿀 수 있음), 안전 분류기가 요청을 거절하면 서버 쪽에서 다른 모델로 이어 받도록 폴백(`fallbacks: "default"`)을 켜 두었습니다.
-키는 **AI · MCP** 화면에서 넣거나 환경 변수 `ANTHROPIC_API_KEY`로 줍니다. 화면에서 넣은 키는 이 PC의 데이터에 암호화해 저장합니다. 사용한 만큼 Anthropic에서 요금이 청구됩니다.
+문구 초안·다듬기, 성과 인사이트, 답장 초안, 리포트 요약을 합니다. 쓸 AI와 모델은 **AI · MCP** 화면에서 고릅니다.
+
+| AI | 모델 | 키 | 부르는 방식 |
+|---|---|---|---|
+| Claude (Anthropic) | `claude-opus-5-5`(`OLLIM_AI_MODEL`로 바꿀 수 있음) | `ANTHROPIC_API_KEY` 또는 화면 | Messages API와 구조화된 출력. 안전 분류기가 요청을 거절하면 서버 쪽에서 다른 모델로 이어 받도록 폴백(`fallbacks: "default"`)을 켜 두었습니다. |
+| Grok (xAI) | `grok-4.7`(기본) 또는 `grok-4.3`(더 쌈). `OLLIM_GROK_MODEL`로 하나를 고정할 수 있음 | `XAI_API_KEY` 또는 화면 | Responses API(`https://api.x.ai/v1/responses`)에 엄격한(strict) JSON 스키마를 붙이고 `store: false`로 보내 xAI 쪽에 요청이 보관되지 않게 합니다. 받은 답은 같은 스키마로 한 번 더 검사합니다. |
+
+- 고른 적이 없으면 키가 있는 쪽을 씁니다(둘 다 있거나 둘 다 없으면 Claude). `OLLIM_AI_PROVIDER=claude` 또는 `grok`으로 고정할 수 있습니다.
+- 화면에서 넣은 키는 이 PC의 데이터에 암호화해 저장하고 다시 보여 주지 않습니다. 사용한 만큼 각 회사에서 요금이 청구됩니다.
+- AI 기능을 쓸 때는 그 작업에 필요한 내용(브랜드 소개, 지표 요약, 글, 답장할 댓글)만 고른 AI 회사로 보냅니다.
 
 #### MCP 서버
 
@@ -282,7 +299,7 @@ claude mcp add --transport http ollim http://localhost:4400/mcp --header "Author
 
 ### 보안
 
-- 비밀번호는 scrypt 해시, 소셜 계정 앱 비밀번호와 Claude 키는 AES-256-GCM으로 암호화, API 키와 세션은 해시만 저장합니다.
+- 비밀번호는 scrypt 해시, 소셜 계정 앱 비밀번호·AI API 키(Claude, xAI)·Google 클라이언트 보안 비밀번호는 AES-256-GCM으로 암호화, API 키와 세션은 해시만 저장합니다.
 - 상태를 바꾸는 요청은 화면만 붙이는 헤더가 있어야 하고(다른 사이트의 위조 요청 차단), 보안 헤더(CSP)를 겁니다. 로그인은 실패 10번이면 15분 막힙니다.
 - MCP가 받은 외부 미디어 주소는 내부망·이 PC 주소로 가지 못하게 막습니다.
 - 다른 기기에서 열려면 `HOST=0.0.0.0`과 `PUBLIC_URL`을 정하고, HTTPS 리버스 프록시 뒤에서 `COOKIE_SECURE=1`로 실행하세요. 첫 관리자 계정은 이 PC에서 먼저 만들어야 합니다. 체험 모드는 비밀번호가 공개돼 있어 이 PC에서만 열립니다.
@@ -298,13 +315,13 @@ server/
   analytics.ts    지표 계산(참여율, 최적 시간, 해시태그, 경쟁사 비교)
   planner.ts      게시물 저장·검사·예약 게시
   sync.ts         계정·경쟁사 연결과 동기화    inbox.ts  인박스
-  ai.ts           Claude API 기능    reports.ts  리포트    linkpage.ts  스마트 링크
+  ai.ts           앱 안의 AI(Claude, Grok)    reports.ts  리포트    linkpage.ts  스마트 링크
   google.ts       Google 로그인
   connectors/     실제 연결(bluesky.ts)
   simulate.ts     데모 데이터 시뮬레이터    demo.ts  체험 데이터
   db.ts auth.ts secrets.ts media.ts time.ts networks.ts types.ts ...
 src/              React 화면(pages/에 메뉴별 화면)
-tests/            API·MCP(HTTP·stdio)·계산 테스트(npm test)
+tests/            API·MCP(HTTP·stdio)·Google 로그인·AI·계산 테스트(npm test)
 data/             app.db, demo.db, media/, secret.key (git에 넣지 않음)
 ```
 
@@ -319,8 +336,11 @@ data/             app.db, demo.db, media/, secret.key (git에 넣지 않음)
 | `COOKIE_SECURE` | HTTPS 뒤에서 `1`로 | 꺼짐 |
 | `OLLIM_SECRET` | 비밀값 암호화 열쇠(없으면 `data/secret.key`) | 없음 |
 | `GOOGLE_CLIENT_ID` · `GOOGLE_CLIENT_SECRET` | Google 로그인 OAuth 클라이언트(화면에서 넣어도 됨) | 없음 |
+| `OLLIM_AI_PROVIDER` | 앱 안의 AI, `claude` 또는 `grok`(정하면 고정, 없으면 화면에서 고름) | 없음 |
 | `ANTHROPIC_API_KEY` | Claude API 키 | 없음 |
-| `OLLIM_AI_MODEL` | AI 모델 | `claude-opus-5-5` |
+| `OLLIM_AI_MODEL` | Claude 모델 | `claude-opus-5-5` |
+| `XAI_API_KEY` | xAI(Grok) API 키 | 없음 |
+| `OLLIM_GROK_MODEL` | Grok 모델(정하면 고정, 없으면 화면에서 고름) | `grok-4.7` |
 
 ### 개발
 
