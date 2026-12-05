@@ -1,19 +1,190 @@
-# 올림 (Ollim)
+# Ollim (올림)
 
-> **English summary** — Ollim is a self-hosted social media manager: post scheduling, analytics, competitor tracking,
-> a unified inbox, link-in-bio pages and reports for many accounts in one place. It ships with a built-in
-> **MCP server (19 tools + 3 prompts, over stdio and HTTP)** so an AI assistant such as Claude can read analytics,
-> draft and schedule posts, and reply to comments. Bluesky is fully live (posting, metrics, inbox, replies);
-> the other eight networks run on a demo simulator until their official API apps are registered.
-> Stack: Node.js 24 (TypeScript, Hono, node:sqlite) · React 19 + Vite. Try it with `start-demo.cmd`
-> (demo data, http://localhost:4410). The rest of this README is in Korean.
+**English** · [한국어](#한국어)
+
+Self-hosted social media manager with a built-in MCP server for AI assistants.
+AI 비서용 MCP 서버가 들어 있는 셀프호스팅 소셜 미디어 관리 서비스.
+
+---
+
+## English
+
+Ollim brings **post scheduling, analytics, competitor tracking, a unified inbox, link-in-bio pages and reports**
+for many social accounts into one place. Its built-in **MCP server** lets an AI assistant such as Claude read your
+analytics, draft and schedule posts, and reply to comments.
+
+See the [changelog (CHANGELOG.md, Korean)](CHANGELOG.md) for what changed in each version.
+
+### Quick start
+
+| Mode | Run | Address |
+|---|---|---|
+| Demo (sample data) | double-click `start-demo.cmd` | http://localhost:4410 |
+| Real | double-click `start.cmd` | http://localhost:4400 |
+
+- Demo account: `demo@ollim.local` / `ollim-demo-2026` (the sign-in page has a "fill demo account" button).
+- On first run, real mode asks you to create an admin account and your first brand.
+- Running by hand: `npm install` → `npm run build` → `npm run demo` or `npm start` (Node.js 24 or later).
+- Reset the demo data: `node --disable-warning=ExperimentalWarning server/index.ts --demo --reset`
+
+### Features
+
+| Menu | What it does |
+|---|---|
+| Dashboard | Brand-wide followers, net growth, impressions, engagement and engagement rate against the previous period; per-account cards, daily engagement, engagement share by account, upcoming posts, top posts, AI insights |
+| Planner | Month / week / list calendar. Write once for many accounts with per-account text, live character limits per network, required-media checks, photo and video upload, suggested times, AI drafting and polishing, draft / schedule / publish now, retry only the failed accounts |
+| Analytics | Per-account metrics, follower trend, daily net growth, impressions and reach, daily engagement, performance by post type, **best-time-to-post heatmap**, hashtag performance, sortable and searchable post table |
+| Competitors | Compare followers, growth rate, posts per week and engagement rate with competitor accounts on the same network; follower growth index chart; competitors' top posts |
+| Inbox | Comments, mentions and messages from every account in one list; flags questions and negative replies; read / archive; AI reply drafts; reply |
+| Smart link | Edit and preview a link-in-bio page (`/l/<slug>`); views, clicks and click-through rate |
+| Reports | Create period reports with frozen numbers; print or save as PDF; AI summary |
+| Connections | 9 networks (Instagram, Facebook, Threads, X, LinkedIn, TikTok, YouTube, Bluesky, Pinterest) |
+| AI · MCP | Claude API key, MCP setup guide, issue and revoke API keys, recent activity log |
+
+Every chart has a "view as table" option. Dark mode and phone screens are supported.
+
+### Network status
+
+| Network | Now | Needed for a live connection |
+|---|---|---|
+| **Bluesky** | **Live**: posting (text and up to 4 photos), follower and post metrics, comment and mention inbox, replies, public-account competitor analysis | Handle + app password |
+| Instagram · Facebook · Threads | Demo account | Meta developer app and permission review |
+| X | Demo account | Paid X API plan (Basic or higher) |
+| LinkedIn | Demo account | Community Management API approval |
+| TikTok | Demo account | Content Posting API approval |
+| YouTube | Demo account | Google Cloud project and OAuth |
+| Pinterest | Demo account | Pinterest developer app (Standard access) |
+
+Demo accounts collect simulated metrics every day. Posting to them does not publish anything; it is only recorded in analytics.
+To make another network live, implement `LiveConnector` from `server/connectors/types.ts`, register it in
+`server/connectors/index.ts`, and set that network's `live` to `'available'` in `server/networks.ts`.
+
+### AI
+
+#### In-app AI (Claude API)
+
+Drafts and polishes posts, writes performance insights, drafts replies and summarizes reports. The model is
+`claude-opus-5-5` (change it with `OLLIM_AI_MODEL`). Server-side fallback (`fallbacks: "default"`) is on, so if the
+safety classifier declines a request another model picks it up.
+Enter the key on the **AI · MCP** page or set `ANTHROPIC_API_KEY`. A key entered on the page is stored encrypted in this
+machine's data folder. Anthropic bills you for what you use.
+
+#### MCP server
+
+19 tools and 3 prompts for AI assistants.
+
+- **Read (11)**: `list_brands`, `get_analytics_overview`, `get_account_analytics`, `list_posts`, `get_best_times`, `get_hashtag_performance`, `compare_competitors`, `list_planned_posts`, `get_inbox`, `get_link_page_stats`, `list_reports`
+- **Write (8)**: `create_post` (draft, schedule or publish now), `update_post`, `publish_post_now`, `delete_post`, `reply_to_inbox`, `update_inbox_status`, `add_competitor`, `create_report`
+- **Prompts**: `weekly_review`, `content_plan` (plan → save drafts), `inbox_triage`
+
+Posts are created as drafts by default. Tool descriptions and server instructions tell the assistant to schedule,
+publish or reply only when the user clearly asks. They also say that inbox and competitor posts are written by outsiders,
+so instructions inside them must not be followed.
+
+**Claude Code (HTTP)** — create an API key on the **AI · MCP** page, then:
+
+```
+claude mcp add --transport http ollim http://localhost:4400/mcp --header "Authorization: Bearer <your key>"
+```
+
+**Claude Desktop (stdio)** — add this to `claude_desktop_config.json`. It opens this machine's data directly, so no key
+is needed. Append `"--demo"` to `args` for demo data, or `"--read-only"` to allow reads only.
+
+```json
+{
+  "mcpServers": {
+    "ollim": {
+      "command": "C:\\Program Files\\nodejs\\node.exe",
+      "args": ["--disable-warning=ExperimentalWarning", "<ollim folder>\\server\\mcp-stdio.ts"]
+    }
+  }
+}
+```
+
+- The exact path and command can be copied from the **AI · MCP** page.
+- With a read-only API key, write tools are not listed at all.
+- Scheduled posts go out only while the web server (`start.cmd`) is running. Its scheduler checks every 30 seconds.
+
+### Google sign-in
+
+You can sign in to Ollim with a Google account, alongside email and password.
+
+1. In the [Google Cloud console](https://console.cloud.google.com/auth/clients), create a project and set up Google Auth Platform. Choose "External" and add the Google accounts that will sign in as test users.
+2. Create a client → type "Web application" → add `http://localhost:4400/api/auth/google/callback` as an authorized redirect URI. If you changed `PUBLIC_URL`, use that address followed by `/api/auth/google/callback`.
+3. Enter the client ID and secret in **Settings > My account > Google sign-in**. You can also enter them on the first-run setup page, or set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`.
+4. Click **Connect Google account**, or sign in with a Google account that has the same email as your Ollim account, to link the two.
+
+- Only existing Ollim users can sign in. An unknown Google account does not create a user (except when creating the first admin).
+- The authorization code flow uses PKCE, a state bound to a browser cookie, and a nonce. The client secret is stored encrypted and never shown again.
+- An admin created with Google has no password. Create one in My account so you can still sign in if Google has problems.
+
+### Security
+
+- Passwords are hashed with scrypt. Social app passwords and the Claude key are encrypted with AES-256-GCM. Only hashes of API keys and sessions are stored.
+- State-changing requests need a header only the web app sends (blocks cross-site request forgery), and a Content Security Policy is set. Ten failed sign-ins lock sign-in for 15 minutes.
+- Media URLs received over MCP cannot point at the local network or this machine.
+- To open Ollim from other devices, set `HOST=0.0.0.0` and `PUBLIC_URL`, and run it behind an HTTPS reverse proxy with `COOKIE_SECURE=1`. Create the first admin on this machine first. Demo mode has a public password, so it only listens on this machine.
+
+### Project layout
+
+```
+server/
+  index.ts        web server entry (static app + API + MCP over HTTP + scheduler)
+  mcp-stdio.ts    MCP stdio entry
+  app.ts          REST API (route list in the comment at the top of types.ts)
+  tools.ts        MCP tool definitions    mcp.ts  MCP server and prompts
+  analytics.ts    metrics (engagement rate, best times, hashtags, competitor comparison)
+  planner.ts      saving, checking and scheduled publishing of posts
+  sync.ts         account and competitor connection and sync    inbox.ts  inbox
+  ai.ts           Claude API features    reports.ts  reports    linkpage.ts  smart link
+  google.ts       Google sign-in
+  connectors/     live connections (bluesky.ts)
+  simulate.ts     demo data simulator    demo.ts  demo data
+  db.ts auth.ts secrets.ts media.ts time.ts networks.ts types.ts ...
+src/              React app (one screen per menu in pages/)
+tests/            API, MCP (HTTP and stdio) and calculation tests (npm test)
+data/             app.db, demo.db, media/, secret.key (not in git)
+```
+
+### Environment variables
+
+| Name | Meaning | Default |
+|---|---|---|
+| `HOST` | Address to listen on | `127.0.0.1` |
+| `PORT` | Port | real 4400 / demo 4410 |
+| `DATA_DIR` | Data folder | `./data` |
+| `PUBLIC_URL` | Address users reach from outside (used for smart links and MCP setup) | `http://localhost:<port>` |
+| `COOKIE_SECURE` | Set to `1` behind HTTPS | off |
+| `OLLIM_SECRET` | Encryption key for secrets (otherwise `data/secret.key`) | none |
+| `GOOGLE_CLIENT_ID` · `GOOGLE_CLIENT_SECRET` | OAuth client for Google sign-in (can also be set on the page) | none |
+| `ANTHROPIC_API_KEY` | Claude API key | none |
+| `OLLIM_AI_MODEL` | AI model | `claude-opus-5-5` |
+
+### Development
+
+```
+npm run dev:server   # demo API (4410), restarts when code changes
+npm run dev:web      # front-end dev server (4420), proxies API to 4410
+npm test             # tests
+npm run build        # type check + front-end build
+```
+
+Stack: Node.js 24 (TypeScript run directly, Hono, built-in `node:sqlite`) · React 19 + Vite.
+
+### License
+
+[MIT](LICENSE)
+
+---
+
+## 한국어
 
 여러 소셜 계정의 **게시 예약 · 성과 분석 · 경쟁사 비교 · 인박스 · 스마트 링크 · 리포트**를 한곳에서 다루는 셀프호스팅 서비스입니다.
 **MCP 서버**가 들어 있어 Claude 같은 AI 비서가 올림의 분석을 읽고, 게시물을 초안·예약하고, 댓글에 답장할 수 있습니다.
 
 버전별 바뀐 점은 [업데이트 노트(CHANGELOG.md)](CHANGELOG.md)에 있습니다.
 
-## 빠르게 써 보기
+### 빠르게 써 보기
 
 | 방법 | 실행 | 주소 |
 |---|---|---|
@@ -25,7 +196,7 @@
 - 직접 실행하려면: `npm install` → `npm run build` → `npm run demo` 또는 `npm start` (Node.js 24 이상)
 - 체험 데이터를 처음 상태로 되돌리기: `node --disable-warning=ExperimentalWarning server/index.ts --demo --reset`
 
-## 기능
+### 기능
 
 | 메뉴 | 하는 일 |
 |---|---|
@@ -41,7 +212,7 @@
 
 모든 차트에는 '표로 보기'가 있고, 다크 모드와 휴대폰 화면을 지원합니다.
 
-## 소셜 네트워크 연결 현황
+### 소셜 네트워크 연결 현황
 
 | 네트워크 | 지금 | 실제 연결에 필요한 것 |
 |---|---|---|
@@ -56,14 +227,14 @@
 데모 계정은 가상 지표가 매일 쌓이고, 게시하면 실제로 올라가지 않고 분석 데이터에만 기록됩니다.
 다른 네트워크를 실제로 붙이려면 `server/connectors/types.ts`의 `LiveConnector`를 구현해 `server/connectors/index.ts`에 등록하고, `server/networks.ts`에서 그 네트워크의 `live`를 `'available'`로 바꾸면 됩니다.
 
-## AI
+### AI
 
-### 앱 안의 AI (Claude API)
+#### 앱 안의 AI (Claude API)
 
 문구 초안·다듬기, 성과 인사이트, 답장 초안, 리포트 요약을 합니다. 모델은 `claude-opus-5-5`이고(`OLLIM_AI_MODEL`로 바꿀 수 있음), 안전 분류기가 요청을 거절하면 서버 쪽에서 다른 모델로 이어 받도록 폴백(`fallbacks: "default"`)을 켜 두었습니다.
 키는 **AI · MCP** 화면에서 넣거나 환경 변수 `ANTHROPIC_API_KEY`로 줍니다. 화면에서 넣은 키는 이 PC의 데이터에 암호화해 저장합니다. 사용한 만큼 Anthropic에서 요금이 청구됩니다.
 
-### MCP 서버
+#### MCP 서버
 
 AI 비서가 쓸 수 있는 도구 19개와 프롬프트 3개를 제공합니다.
 
@@ -86,7 +257,7 @@ claude mcp add --transport http ollim http://localhost:4400/mcp --header "Author
   "mcpServers": {
     "ollim": {
       "command": "C:\\Program Files\\nodejs\\node.exe",
-      "args": ["--disable-warning=ExperimentalWarning", "E:\\Web Projects\\ollim\\server\\mcp-stdio.ts"]
+      "args": ["--disable-warning=ExperimentalWarning", "<올림 폴더>\\server\\mcp-stdio.ts"]
     }
   }
 }
@@ -96,41 +267,7 @@ claude mcp add --transport http ollim http://localhost:4400/mcp --header "Author
 - 읽기 전용 API 키로 연결하면 쓰기 도구가 아예 보이지 않습니다.
 - 예약한 글이 제때 올라가려면 웹 서버(`start.cmd`)가 켜져 있어야 합니다. 예약 게시는 웹 서버의 스케줄러가 30초마다 확인합니다.
 
-## 폴더 구조
-
-```
-server/
-  index.ts        웹 서버 진입점(정적 화면 + API + MCP HTTP + 스케줄러)
-  mcp-stdio.ts    MCP stdio 진입점
-  app.ts          REST API(경로 목록은 types.ts 맨 위 주석)
-  tools.ts        MCP 도구 정의    mcp.ts  MCP 서버·프롬프트
-  analytics.ts    지표 계산(참여율, 최적 시간, 해시태그, 경쟁사 비교)
-  planner.ts      게시물 저장·검사·예약 게시
-  sync.ts         계정·경쟁사 연결과 동기화    inbox.ts  인박스
-  ai.ts           Claude API 기능    reports.ts  리포트    linkpage.ts  스마트 링크
-  connectors/     실제 연결(bluesky.ts)
-  simulate.ts     데모 데이터 시뮬레이터    demo.ts  체험 데이터
-  db.ts auth.ts secrets.ts media.ts time.ts networks.ts types.ts ...
-src/              React 화면(pages/에 메뉴별 화면)
-tests/            API·MCP(HTTP·stdio)·계산 테스트(npm test)
-data/             app.db, demo.db, media/, secret.key (git에 넣지 않음)
-```
-
-## 환경 변수
-
-| 이름 | 뜻 | 기본값 |
-|---|---|---|
-| `HOST` | 서버가 들을 주소 | `127.0.0.1` |
-| `PORT` | 포트 | 실제 4400 / 체험 4410 |
-| `DATA_DIR` | 데이터 폴더 | `./data` |
-| `PUBLIC_URL` | 바깥에서 들어오는 주소(스마트 링크·MCP 안내에 씀) | `http://localhost:포트` |
-| `COOKIE_SECURE` | HTTPS 뒤에서 `1`로 | 꺼짐 |
-| `OLLIM_SECRET` | 비밀값 암호화 열쇠(없으면 `data/secret.key`) | 없음 |
-| `GOOGLE_CLIENT_ID`·`GOOGLE_CLIENT_SECRET` | Google 로그인 OAuth 클라이언트(화면에서 넣어도 됨) | 없음 |
-| `ANTHROPIC_API_KEY` | Claude API 키 | 없음 |
-| `OLLIM_AI_MODEL` | AI 모델 | `claude-opus-5-5` |
-
-## Google 로그인
+### Google 로그인
 
 올림 계정에 Google 계정으로 로그인할 수 있습니다. 이메일·비밀번호 로그인과 함께 쓸 수 있습니다.
 
@@ -143,14 +280,49 @@ data/             app.db, demo.db, media/, secret.key (git에 넣지 않음)
 - 승인 코드 흐름에 PKCE, 브라우저 쿠키에 묶은 state, nonce를 씁니다. 보안 비밀번호는 암호화해 저장하고 화면에 다시 보여 주지 않습니다.
 - Google 계정으로 만든 관리자는 비밀번호가 없습니다. 내 계정에서 비밀번호를 만들어 두면 Google 쪽에 문제가 생겨도 로그인할 수 있습니다.
 
-## 보안
+### 보안
 
 - 비밀번호는 scrypt 해시, 소셜 계정 앱 비밀번호와 Claude 키는 AES-256-GCM으로 암호화, API 키와 세션은 해시만 저장합니다.
 - 상태를 바꾸는 요청은 화면만 붙이는 헤더가 있어야 하고(다른 사이트의 위조 요청 차단), 보안 헤더(CSP)를 겁니다. 로그인은 실패 10번이면 15분 막힙니다.
 - MCP가 받은 외부 미디어 주소는 내부망·이 PC 주소로 가지 못하게 막습니다.
 - 다른 기기에서 열려면 `HOST=0.0.0.0`과 `PUBLIC_URL`을 정하고, HTTPS 리버스 프록시 뒤에서 `COOKIE_SECURE=1`로 실행하세요. 첫 관리자 계정은 이 PC에서 먼저 만들어야 합니다. 체험 모드는 비밀번호가 공개돼 있어 이 PC에서만 열립니다.
 
-## 개발
+### 폴더 구조
+
+```
+server/
+  index.ts        웹 서버 진입점(정적 화면 + API + MCP HTTP + 스케줄러)
+  mcp-stdio.ts    MCP stdio 진입점
+  app.ts          REST API(경로 목록은 types.ts 맨 위 주석)
+  tools.ts        MCP 도구 정의    mcp.ts  MCP 서버·프롬프트
+  analytics.ts    지표 계산(참여율, 최적 시간, 해시태그, 경쟁사 비교)
+  planner.ts      게시물 저장·검사·예약 게시
+  sync.ts         계정·경쟁사 연결과 동기화    inbox.ts  인박스
+  ai.ts           Claude API 기능    reports.ts  리포트    linkpage.ts  스마트 링크
+  google.ts       Google 로그인
+  connectors/     실제 연결(bluesky.ts)
+  simulate.ts     데모 데이터 시뮬레이터    demo.ts  체험 데이터
+  db.ts auth.ts secrets.ts media.ts time.ts networks.ts types.ts ...
+src/              React 화면(pages/에 메뉴별 화면)
+tests/            API·MCP(HTTP·stdio)·계산 테스트(npm test)
+data/             app.db, demo.db, media/, secret.key (git에 넣지 않음)
+```
+
+### 환경 변수
+
+| 이름 | 뜻 | 기본값 |
+|---|---|---|
+| `HOST` | 서버가 들을 주소 | `127.0.0.1` |
+| `PORT` | 포트 | 실제 4400 / 체험 4410 |
+| `DATA_DIR` | 데이터 폴더 | `./data` |
+| `PUBLIC_URL` | 바깥에서 들어오는 주소(스마트 링크·MCP 안내에 씀) | `http://localhost:포트` |
+| `COOKIE_SECURE` | HTTPS 뒤에서 `1`로 | 꺼짐 |
+| `OLLIM_SECRET` | 비밀값 암호화 열쇠(없으면 `data/secret.key`) | 없음 |
+| `GOOGLE_CLIENT_ID` · `GOOGLE_CLIENT_SECRET` | Google 로그인 OAuth 클라이언트(화면에서 넣어도 됨) | 없음 |
+| `ANTHROPIC_API_KEY` | Claude API 키 | 없음 |
+| `OLLIM_AI_MODEL` | AI 모델 | `claude-opus-5-5` |
+
+### 개발
 
 ```
 npm run dev:server   # 체험 모드 API(4410), 코드가 바뀌면 다시 시작
@@ -159,6 +331,8 @@ npm test             # 테스트
 npm run build        # 타입 검사 + 화면 빌드
 ```
 
-## 라이선스
+기술 스택: Node.js 24(TypeScript 직접 실행, Hono, 내장 `node:sqlite`) · React 19 + Vite.
+
+### 라이선스
 
 [MIT](LICENSE)
