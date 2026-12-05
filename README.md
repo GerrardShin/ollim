@@ -1,5 +1,13 @@
 # 올림 (Ollim)
 
+> **English summary** — Ollim is a self-hosted social media manager: post scheduling, analytics, competitor tracking,
+> a unified inbox, link-in-bio pages and reports for many accounts in one place. It ships with a built-in
+> **MCP server (19 tools + 3 prompts, over stdio and HTTP)** so an AI assistant such as Claude can read analytics,
+> draft and schedule posts, and reply to comments. Bluesky is fully live (posting, metrics, inbox, replies);
+> the other eight networks run on a demo simulator until their official API apps are registered.
+> Stack: Node.js 24 (TypeScript, Hono, node:sqlite) · React 19 + Vite. Try it with `start-demo.cmd`
+> (demo data, http://localhost:4410). The rest of this README is in Korean.
+
 여러 소셜 계정의 **게시 예약 · 성과 분석 · 경쟁사 비교 · 인박스 · 스마트 링크 · 리포트**를 한곳에서 다루는 셀프호스팅 서비스입니다.
 **MCP 서버**가 들어 있어 Claude 같은 AI 비서가 올림의 분석을 읽고, 게시물을 초안·예약하고, 댓글에 답장할 수 있습니다.
 
@@ -150,3 +158,7 @@ npm run dev:web      # 화면 개발 서버(4420), API는 4410으로 넘김
 npm test             # 테스트
 npm run build        # 타입 검사 + 화면 빌드
 ```
+
+## 라이선스
+
+[MIT](LICENSE)
