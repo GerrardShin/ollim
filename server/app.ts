@@ -116,6 +116,18 @@ export function createApp(ctx: Ctx, options: { secureCookie: boolean }) {
     return c.json({ error: '서버에서 오류가 났습니다. 잠시 뒤에 다시 시도해 주세요.' }, 500)
   })
 
+  // PUBLIC_URL이 https면 http로 들어온 요청은 https로 보낸다. Cloudflare 같은 프록시가 붙이는 X-Forwarded-Proto로 판단한다
+  // (서버는 이 PC에서만 들으므로 이 헤더는 이 PC의 프록시만 붙일 수 있다). 비밀번호 같은 값이 암호화 없이 오가지 않게
+  // 화면은 https 주소로 옮기고, 상태를 바꾸는 요청은 받지 않는다. 옮길 주소는 요청의 Host가 아니라 PUBLIC_URL로 만든다.
+  if (ctx.baseUrl.startsWith('https://')) {
+    app.use('*', async (c, next) => {
+      if (c.req.header('x-forwarded-proto') !== 'http') return next()
+      const url = new URL(c.req.url)
+      if (c.req.method === 'GET' || c.req.method === 'HEAD') return c.redirect(`${ctx.baseUrl}${url.pathname}${url.search}`, 301)
+      return c.json({ error: 'https 주소로 접속해 주세요.' }, 403)
+    })
+  }
+
   app.use('*', secureHeaders({
     contentSecurityPolicy: {
       defaultSrc: ["'self'"],
