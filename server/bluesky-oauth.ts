@@ -45,6 +45,7 @@ const KEY_SETTING = 'bluesky_oauth_key'
 const DEFAULT_ENTRY = 'https://bsky.social'
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]'])
 const ENDED = 'Bluesky 로그인이 끝났습니다(유지 기간이 지났거나 Bluesky에서 연결을 끊었습니다). 계정 연결 화면에서 다시 연결해 주세요.'
+const MOVED = '올림 주소(PUBLIC_URL)가 이 계정을 연결할 때와 달라 Bluesky 로그인을 쓸 수 없습니다. 주소를 되돌리거나 계정 연결 화면에서 다시 연결해 주세요.'
 
 export type BlueskyOAuthErrorCode = 'denied' | 'expired' | 'mismatch' | 'duplicate' | 'failed'
 export type BlueskyOAuthResult =
@@ -309,7 +310,8 @@ export async function finishBlueskyOAuth(ctx: Ctx, params: URLSearchParams): Pro
   const handle = profile?.handle ?? did
   const now = Date.now()
   const expiresAt = blueskyOAuthStatus(ctx).mode === 'loopback' ? now + LOOPBACK_SESSION_DAYS * DAY : null
-  const credentials = ctx.secrets.encryptJson({ auth: 'oauth', did })
+  // 어느 클라이언트(올림 주소)로 받은 로그인인지 함께 적어 둔다. 주소가 바뀐 뒤 갱신하다 로그인이 지워지는 일을 막는 데 쓴다.
+  const credentials = ctx.secrets.encryptJson({ auth: 'oauth', did, client: client.clientMetadata.client_id })
 
   /** 있던 계정을 Bluesky 로그인 방식으로 바꾼다. 앱 비밀번호는 이때 지운다. 지난 지표와 예약 글은 그대로 둔다. */
   const adopt = (account: AccountRow): BlueskyOAuthResult => {
@@ -383,11 +385,17 @@ export async function pruneBlueskySessions(ctx: Ctx): Promise<number> {
 
 // ───────────── 커넥터가 쓰는 요청 통로 ─────────────
 
-/** 저장된 로그인을 되살려 요청 통로를 만든다. 토큰이 곧 끝나면 잠금 안에서 갱신한다. */
-export async function blueskyChannel(ctx: Ctx, did: string): Promise<OAuthChannel> {
+/**
+ * 저장된 로그인을 되살려 요청 통로를 만든다. 토큰이 곧 끝나면 잠금 안에서 갱신한다.
+ * expectedClient는 연결할 때 쓴 클라이언트 ID다. 지금 클라이언트와 다르면(PUBLIC_URL이 바뀌었거나 MCP와 웹 서버의
+ * 설정이 다르면) 갱신하다 라이브러리가 로그인을 지워 버리므로, 그 전에 멈추고 알린다.
+ */
+export async function blueskyChannel(ctx: Ctx, did: string, expectedClient?: string): Promise<OAuthChannel> {
   let session: OAuthSession
   try {
-    session = await (await clientFor(ctx)).restore(did)
+    const client = await clientFor(ctx)
+    if (expectedClient && client.clientMetadata.client_id !== expectedClient) throw new ConnectorError(MOVED, true)
+    session = await client.restore(did)
   } catch (error) {
     throw sessionError(error)
   }

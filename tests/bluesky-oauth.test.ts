@@ -324,7 +324,11 @@ test('돌아오기: 쿠키 없이 127.0.0.1로 와도 계정을 연결하고, �
   assert.equal(row.status, 'ok', row.status_message)
   const days = ((row.auth_expires_at ?? 0) - Date.now()) / 86_400_000
   assert.ok(days > LOOPBACK_SESSION_DAYS - 0.1 && days <= LOOPBACK_SESSION_DAYS, '이 PC 방식은 14일 뒤 끝난다')
-  assert.deepEqual(t.ctx.secrets.decryptJson(row.credentials), { auth: 'oauth', did: DID }, '비밀번호는 저장하지 않는다')
+  assert.deepEqual(
+    t.ctx.secrets.decryptJson(row.credentials),
+    { auth: 'oauth', did: DID, client: fake.par[0].get('client_id') },
+    '비밀번호는 저장하지 않고, 어느 클라이언트로 받은 로그인인지 적어 둔다',
+  )
 
   const session = t.ctx.db.value<string>('SELECT value FROM bluesky_oauth_sessions WHERE did = ?', DID) ?? ''
   assert.match(session, /^v1:/)
@@ -393,6 +397,19 @@ test('잠금: 두 프로세스의 같은 이름 잠금은 한 번에 하나만 �
   assert.equal(t.ctx.db.value<number>('SELECT COUNT(*) FROM locks'), 0, '끝나면 잠금을 푼다')
 })
 
+test('올림 주소(PUBLIC_URL)가 바뀌면 로그인을 지우지 않고 다시 연결하라고 알린다', async () => {
+  // 같은 데이터 폴더를 https 주소로 연 경우(예: .env를 바꿨거나 MCP와 웹 서버의 설정이 다를 때)
+  const moved = await openContext({ demo: true, baseUrl: 'https://ollim.example.com' })
+  others.push(moved)
+  const before = fake.xrpc.length
+  await assert.rejects(
+    liveConnector('bluesky')!.publish(liveRef(moved, getAccount(moved, accountId)), { text: '주소가 바뀐 뒤', media: [], link: '' }),
+    (error: Error & { auth?: boolean }) => /PUBLIC_URL/.test(error.message) && error.auth === true,
+  )
+  assert.equal(fake.xrpc.length, before, 'Bluesky에 요청을 보내지 않는다')
+  assert.ok(t.ctx.db.value('SELECT 1 FROM bluesky_oauth_sessions WHERE did = ?', DID), '저장한 로그인은 그대로 남는다')
+})
+
 test('실패: 사용자가 거절하거나, 오래됐거나, 다른 계정으로 로그인하면 이유 코드와 함께 돌아간다', async () => {
   await t.call('POST', '/api/bluesky/oauth/start', { brand_id: brandId, handle: HANDLE })
   let back = await callback(fake.deny())
@@ -439,7 +456,7 @@ test('앱 비밀번호로 연결한 계정은 Bluesky 로그인으로 바꾸고 
   assert.equal(back.headers.get('location'), `${ORIGIN}/connections?bluesky=upgraded`)
   const row = getAccount(t.ctx, id)
   assert.equal(row.auth, 'oauth')
-  assert.deepEqual(t.ctx.secrets.decryptJson(row.credentials), { auth: 'oauth', did: DID })
+  assert.deepEqual(t.ctx.secrets.decryptJson(row.credentials), { auth: 'oauth', did: DID, client: fake.par.at(-1)?.get('client_id') })
 })
 
 test('주소가 이 PC도 https도 아니면 Bluesky 로그인을 막고 까닭을 알려 준다', async () => {

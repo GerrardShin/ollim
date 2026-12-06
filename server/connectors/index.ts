@@ -18,6 +18,6 @@ export function liveRef(ctx: Ctx, account: AccountRow): LiveAccountRef {
     handle: account.handle,
     externalId: account.external_id,
     credentials,
-    ...(did && { oauth: () => blueskyChannel(ctx, did) }),
+    ...(did && { oauth: () => blueskyChannel(ctx, did, credentials.client) }),
   }
 }

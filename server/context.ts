@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Db } from './db.ts'
@@ -7,6 +7,33 @@ import type { Ctx } from './domain.ts'
 import { Secrets } from './secrets.ts'
 
 export const PROJECT_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+
+const LOCAL_HOSTS = ['127.0.0.1', 'localhost', '::1', '[::1]']
+
+/**
+ * 이 PC에서만 들어올 수 있는지. 서버가 127.0.0.1에서 듣더라도 PUBLIC_URL이 바깥 주소면
+ * (Cloudflare Tunnel·리버스 프록시) 인터넷에서 들어올 수 있으므로 '이 PC만'이 아니다.
+ */
+export function isLocalOnly(host: string, publicUrl?: string): boolean {
+  if (!LOCAL_HOSTS.includes(host)) return false
+  if (!publicUrl) return true
+  try {
+    return LOCAL_HOSTS.includes(new URL(publicUrl).hostname)
+  } catch {
+    return false
+  }
+}
+
+/**
+ * 실제 모드에서는 프로젝트 폴더의 .env(있으면)를 읽는다. 웹 서버와 MCP(stdio)가 같은 PUBLIC_URL 같은 설정을
+ * 쓰게 하려는 것이다(둘이 다르면 Bluesky 로그인 토큰을 갱신하다 로그인이 지워질 수 있다).
+ * 이미 정한 환경 변수가 이긴다. 체험 모드는 이 PC에서만 쓰므로 읽지 않는다.
+ */
+export function loadLocalEnv(demo: boolean, file = join(PROJECT_DIR, '.env')): boolean {
+  if (demo || !existsSync(file)) return false
+  process.loadEnvFile(file)
+  return true
+}
 
 export function defaultPort(demo: boolean): number {
   return Number(process.env.PORT ?? (demo ? 4410 : 4400))

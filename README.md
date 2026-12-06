@@ -159,6 +159,21 @@ You can connect a Bluesky account without giving Ollim any password. In **Connec
 - An account connected with an app password can be switched with **Switch to Bluesky sign-in**. Ollim then deletes the stored app password; revoke it in Bluesky's settings as well.
 - Removing an account asks Bluesky to revoke its sign-in.
 
+### Putting Ollim on the web (Cloudflare Tunnel)
+
+Ollim needs a computer that stays on: it keeps its own database and media and publishes scheduled posts itself, so static hosting and serverless platforms cannot run it. The simplest way to reach it from anywhere is to keep it on this PC and put a Cloudflare Tunnel in front of it.
+
+1. Create the first admin on this PC before going public.
+2. In Cloudflare Zero Trust, open your tunnel and add a public hostname (for example `ollim.example.com`) pointing to `HTTP` `127.0.0.1:4400`. Leave `HOST` as it is. Ollim keeps listening only on this PC, and the tunnel connects from here.
+3. Copy `.env.example` to `.env` and set `PUBLIC_URL=https://ollim.example.com` and `COOKIE_SECURE=1`. In real mode, both the web server and the MCP (stdio) server read this file.
+4. Restart Ollim and open the new address.
+
+- Bluesky sign-in switches to the long-lived mode (up to 2 years). Accounts connected while Ollim was on `localhost` have to be reconnected. Ollim tells you so instead of silently losing the sign-in.
+- If you use Google sign-in, add `https://ollim.example.com/api/auth/google/callback` as a redirect URI.
+- Never expose the demo server (port 4410), because its password is public. Ollim refuses to start demo mode with an outside `PUBLIC_URL`.
+- The site and scheduled posts stop while this PC is off or asleep.
+- For an extra lock you can put Cloudflare Access in front. Leave these paths open: `/l/*` and `/media/*` (smart link pages), `/mcp` (uses its own API key), and `/api/bluesky/oauth/client-metadata.json` and `/api/bluesky/oauth/jwks.json` (read by Bluesky).
+
 ### Security
 
 - Passwords are hashed with scrypt. Bluesky sign-in tokens, social app passwords, AI API keys (Claude, xAI) and the Google client secret are encrypted with AES-256-GCM. Only hashes of API keys and sessions are stored.
@@ -166,7 +181,7 @@ You can connect a Bluesky account without giving Ollim any password. In **Connec
 - Because of that, a backup of the data folder restores only on the same PC and Windows account. Anywhere else you reconnect social accounts and re-enter API keys. If you need to move between machines, set `OLLIM_SECRET` before saving any secrets.
 - State-changing requests need a header only the web app sends (blocks cross-site request forgery), and a Content Security Policy is set. Ten failed sign-ins lock sign-in for 15 minutes.
 - Media URLs received over MCP cannot point at the local network or this machine.
-- To open Ollim from other devices, set `HOST=0.0.0.0` and `PUBLIC_URL`, and run it behind an HTTPS reverse proxy with `COOKIE_SECURE=1`. Create the first admin on this machine first. Demo mode has a public password, so it only listens on this machine.
+- To open Ollim from other devices, use a Cloudflare Tunnel (above), or set `HOST=0.0.0.0` and `PUBLIC_URL` and run it behind an HTTPS reverse proxy with `COOKIE_SECURE=1`. Create the first admin on this machine first: Ollim refuses to start without one when it can be reached from outside. Demo mode has a public password, so it only runs when it cannot be reached from outside.
 
 ### Project layout
 
@@ -190,6 +205,8 @@ data/             app.db, demo.db, media/, secret.key.dpapi or secret.key (not i
 ```
 
 ### Environment variables
+
+In real mode, Ollim also reads `.env` in the project folder (see `.env.example`). Variables already set in the environment win.
 
 | Name | Meaning | Default |
 |---|---|---|
@@ -366,6 +383,21 @@ claude mcp add --transport http ollim http://localhost:4400/mcp --header "Author
 - 앱 비밀번호로 연결한 계정은 **Bluesky 로그인으로 바꾸기**로 옮길 수 있습니다. 이때 올림에 저장한 앱 비밀번호는 지우니, Bluesky 설정에서도 그 앱 비밀번호를 폐기해 주세요.
 - 계정 연결을 해제하면 Bluesky에도 로그인 폐기를 요청합니다.
 
+### 웹에 올리기 (Cloudflare Tunnel)
+
+올림은 늘 켜져 있는 컴퓨터가 필요합니다. DB와 미디어를 스스로 저장하고 예약 글도 스스로 올리기 때문에, 정적 호스팅이나 서버리스에서는 돌릴 수 없습니다. 어디서나 열려면 이 PC에서 그대로 돌리고 앞에 Cloudflare Tunnel을 두는 것이 가장 간단합니다.
+
+1. 공개하기 전에 첫 관리자 계정을 이 PC에서 만듭니다.
+2. Cloudflare Zero Trust에서 터널을 열고 공개 호스트 이름(예: `ollim.example.com`)을 `HTTP` `127.0.0.1:4400`으로 더합니다. `HOST`는 그대로 둡니다. 올림은 계속 이 PC에서만 듣고, 터널이 이 PC에서 연결합니다.
+3. `.env.example`을 `.env`로 복사해 `PUBLIC_URL=https://ollim.example.com`과 `COOKIE_SECURE=1`을 넣습니다. 실제 모드에서는 웹 서버와 MCP(stdio)가 모두 이 파일을 읽습니다.
+4. 올림을 다시 켜고 새 주소로 엽니다.
+
+- Bluesky 로그인이 오래 유지되는 방식(최대 2년)으로 바뀝니다. `localhost`일 때 연결한 계정은 다시 연결해야 합니다. 이때 올림이 로그인을 몰래 잃지 않고 다시 연결하라고 알려 줍니다.
+- Google 로그인을 쓰면 리디렉션 URI에 `https://ollim.example.com/api/auth/google/callback`을 더합니다.
+- 체험 서버(포트 4410)는 비밀번호가 공개돼 있으니 절대 연결하지 마세요. 바깥 `PUBLIC_URL`이 있으면 올림이 체험 모드를 켜지 않습니다.
+- 이 PC가 꺼지거나 잠자기에 들어가면 사이트와 예약 게시도 멈춥니다.
+- 한 겹 더 잠그려면 앞에 Cloudflare Access를 둘 수 있습니다. 이때 `/l/*`와 `/media/*`(스마트 링크 페이지), `/mcp`(자체 API 키를 씀), `/api/bluesky/oauth/client-metadata.json`과 `/api/bluesky/oauth/jwks.json`(Bluesky가 읽어 감)은 열어 둡니다.
+
 ### 보안
 
 - 비밀번호는 scrypt 해시, Bluesky 로그인 토큰·소셜 계정 앱 비밀번호·AI API 키(Claude, xAI)·Google 클라이언트 보안 비밀번호는 AES-256-GCM으로 암호화, API 키와 세션은 해시만 저장합니다.
@@ -373,7 +405,7 @@ claude mcp add --transport http ollim http://localhost:4400/mcp --header "Author
 - 그래서 데이터 폴더 백업은 같은 PC의 같은 Windows 계정에서만 그대로 되살아납니다. 다른 곳에서는 소셜 계정을 다시 연결하고 API 키를 다시 넣어야 합니다. 여러 PC를 오가야 하면 비밀값을 넣기 전에 `OLLIM_SECRET`을 정해 두세요.
 - 상태를 바꾸는 요청은 화면만 붙이는 헤더가 있어야 하고(다른 사이트의 위조 요청 차단), 보안 헤더(CSP)를 겁니다. 로그인은 실패 10번이면 15분 막힙니다.
 - MCP가 받은 외부 미디어 주소는 내부망·이 PC 주소로 가지 못하게 막습니다.
-- 다른 기기에서 열려면 `HOST=0.0.0.0`과 `PUBLIC_URL`을 정하고, HTTPS 리버스 프록시 뒤에서 `COOKIE_SECURE=1`로 실행하세요. 첫 관리자 계정은 이 PC에서 먼저 만들어야 합니다. 체험 모드는 비밀번호가 공개돼 있어 이 PC에서만 열립니다.
+- 다른 기기에서 열려면 Cloudflare Tunnel(위)을 쓰거나, `HOST=0.0.0.0`과 `PUBLIC_URL`을 정하고 HTTPS 리버스 프록시 뒤에서 `COOKIE_SECURE=1`로 실행하세요. 첫 관리자 계정은 이 PC에서 먼저 만들어야 합니다. 바깥에서 들어올 수 있는데 관리자가 없으면 올림이 켜지지 않습니다. 체험 모드는 비밀번호가 공개돼 있어 바깥에서 들어올 수 없을 때만 켜집니다.
 
 ### 폴더 구조
 
@@ -397,6 +429,8 @@ data/             app.db, demo.db, media/, secret.key.dpapi 또는 secret.key (g
 ```
 
 ### 환경 변수
+
+실제 모드에서는 프로젝트 폴더의 `.env`도 읽습니다(`.env.example` 참고). 이미 정해 둔 환경 변수가 이깁니다.
 
 | 이름 | 뜻 | 기본값 |
 |---|---|---|

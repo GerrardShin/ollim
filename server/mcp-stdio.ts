@@ -4,7 +4,7 @@
 // 예약 게시는 웹 서버의 스케줄러가 실행하므로, 예약한 글이 제때 올라가려면 웹 서버가 켜져 있어야 한다.
 
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
-import { openContext } from './context.ts'
+import { loadLocalEnv, openContext } from './context.ts'
 import { createMcpServer } from './mcp.ts'
 
 // stdout은 MCP 메시지만 오가야 하므로 모든 로그를 stderr로 보낸다.
@@ -15,6 +15,8 @@ console.warn = console.error
 const demo = process.argv.includes('--demo')
 const readOnly = process.argv.includes('--read-only')
 
+// 웹 서버와 같은 설정(.env의 PUBLIC_URL 등)을 쓴다. 다르면 Bluesky 로그인이 웹 서버와 어긋난다.
+loadLocalEnv(demo)
 const ctx = await openContext({ demo })
 const server = createMcpServer(ctx, { actor: 'MCP · 이 PC(stdio)', scope: readOnly ? 'read' : 'write' })
 await server.connect(new StdioServerTransport())
