@@ -20,6 +20,10 @@
 // PATCH  /accounts/:id {status:'ok'|'paused'} → AccountSummary
 // POST   /accounts/:id/sync                  → AccountSummary   (지금 지표 가져오기. 직접 게시 계정은 지표를 제공하지 않아 400)
 // DELETE /accounts/:id
+// POST   /bluesky/oauth/start {brand_id, handle?, account_id?} → { url }  (Bluesky 로그인 화면 주소. account_id면 그 계정을 다시 연결)
+// GET    /bluesky/oauth/callback             Bluesky가 돌려보내는 주소(로그인 없이). 끝나면 /connections 로 보낸다
+//                                            (성공하면 ?bluesky=connected|reconnected|upgraded, 실패하면 ?bluesky_error=코드)
+// GET    /bluesky/oauth/client-metadata.json · GET /bluesky/oauth/jwks.json   PUBLIC_URL이 https일 때 Bluesky가 읽어 가는 클라이언트 정보
 //
 // GET    /brands/:id/overview?from&to        → BrandOverview
 // GET    /accounts/:id/analytics?from&to     → AccountAnalytics
@@ -87,6 +91,17 @@ export interface Me {
   has_password: boolean
   /** 묶은 Google 계정의 이메일. 묶지 않았으면 null */
   google_email: string | null
+}
+
+/** Bluesky 로그인(OAuth)으로 계정을 연결할 수 있는지 */
+export interface BlueskyOAuthStatus {
+  available: boolean
+  /** loopback: 이 PC(localhost)에서 열 때, web: PUBLIC_URL이 https 공개 주소일 때 */
+  mode: 'loopback' | 'web' | null
+  /** Bluesky가 로그인을 유지해 주는 최대 일수(loopback은 14일). 길면 null */
+  session_days: number | null
+  /** 쓸 수 없을 때 그 까닭 */
+  reason: string
 }
 
 export interface GoogleStatus {
@@ -161,6 +176,7 @@ export interface AppState {
   /** 로그인·첫 설정 화면의 'Google로 로그인' 버튼과 설정 안내에 쓴다 */
   google: { enabled: boolean; redirect_uri: string }
   ai: AiStatus
+  bluesky_oauth: BlueskyOAuthStatus
   /** 비밀값을 잠그는 열쇠를 둔 곳(env: OLLIM_SECRET, dpapi: Windows 계정으로 잠금, file: 평문 파일) */
   key_store: 'env' | 'dpapi' | 'file'
   version: string
@@ -204,6 +220,10 @@ export interface AccountSummary {
   last_synced_at: Millis | null
   /** 데모 계정은 실제로 없는 주소일 수 있다 */
   profile_url: string
+  /** 실제 계정의 로그인 방식(oauth: Bluesky 로그인, password: 앱 비밀번호). 데모 계정은 null */
+  auth: 'oauth' | 'password' | null
+  /** 로그인이 끝나는 때(Bluesky 로그인을 이 PC에서 연결했을 때만). 모르면 null */
+  auth_expires_at: Millis | null
 }
 
 export interface AccountInput {

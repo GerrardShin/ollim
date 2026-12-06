@@ -43,6 +43,22 @@
   margin-top: 2px;
 }
 
+/* 실제 계정의 로그인 방식(Bluesky 로그인·앱 비밀번호)과 유지 기한 */
+.cn-auth {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+}
+
+.cn-auth svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+.cn-auth-warn {
+  color: var(--warning-text);
+}
+
 .cn-meta {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

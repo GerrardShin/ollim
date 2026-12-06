@@ -54,6 +54,9 @@ CREATE TABLE IF NOT EXISTS accounts (
   followers INTEGER NOT NULL DEFAULT 0,
   last_synced_at INTEGER,
   created_at INTEGER NOT NULL,
+  -- 실제 계정의 로그인 방식('oauth': Bluesky 로그인, 그 밖: 앱 비밀번호)과 로그인 유지 기한(모르면 NULL)
+  auth TEXT NOT NULL DEFAULT '',
+  auth_expires_at INTEGER,
   UNIQUE (brand_id, network, handle)
 );
 
@@ -258,6 +261,13 @@ CREATE TABLE IF NOT EXISTS media (
   size INTEGER NOT NULL,
   created_at INTEGER NOT NULL
 );
+
+-- Bluesky 로그인(OAuth). 인가 중인 요청(한 시간 뒤 버림)과 Bluesky 계정(DID)별 로그인. 값은 모두 암호화해 둔다.
+CREATE TABLE IF NOT EXISTS bluesky_oauth_states (key TEXT PRIMARY KEY, value TEXT NOT NULL, created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS bluesky_oauth_sessions (did TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL);
+
+-- 웹 서버와 MCP(stdio) 프로세스가 같은 일을 동시에 하지 않게 하는 짧은 잠금
+CREATE TABLE IF NOT EXISTS locks (name TEXT PRIMARY KEY, owner TEXT NOT NULL, expires_at INTEGER NOT NULL);
 `
 
 function normalize(params: Param[]): SQLInputValue[] {
@@ -295,6 +305,17 @@ export class Db {
     }
     this.raw.exec('CREATE UNIQUE INDEX IF NOT EXISTS users_google_sub ON users (google_sub) WHERE google_sub IS NOT NULL')
     this.widenChecks()
+
+    // 실제 계정의 로그인 방식(Bluesky 로그인 등)과 유지 기한
+    const accountColumns = new Set((this.raw.prepare("SELECT name FROM pragma_table_info('accounts')").all() as { name: string }[]).map((c) => c.name))
+    for (const [column, type] of [['auth', "TEXT NOT NULL DEFAULT ''"], ['auth_expires_at', 'INTEGER']]) {
+      if (accountColumns.has(column)) continue
+      try {
+        this.raw.exec(`ALTER TABLE accounts ADD COLUMN ${column} ${type}`)
+      } catch (error) {
+        if (!String(error).includes('duplicate column')) throw error
+      }
+    }
   }
 
   /**

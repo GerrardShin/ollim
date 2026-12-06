@@ -50,6 +50,9 @@ export interface AccountRow {
   followers: number
   last_synced_at: number | null
   created_at: number
+  /** 'oauth'면 Bluesky 로그인, 그 밖의 실제 계정은 앱 비밀번호 */
+  auth: string
+  auth_expires_at: number | null
 }
 
 export interface CompetitorRow {
@@ -80,6 +83,8 @@ export function toAccountSummary(row: AccountRow): AccountSummary {
     followers: row.followers,
     last_synced_at: row.last_synced_at,
     profile_url: profileUrl(row.network, row.handle),
+    auth: row.mode === 'live' ? (row.auth === 'oauth' ? 'oauth' : 'password') : null,
+    auth_expires_at: row.mode === 'live' && row.auth === 'oauth' ? row.auth_expires_at ?? null : null,
   }
 }
 

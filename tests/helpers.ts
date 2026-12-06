@@ -7,13 +7,14 @@ import { DEMO_LOGIN } from '../server/demo.ts'
 
 export const BASE = 'http://test.local'
 
-/** 임시 데이터 폴더에 체험 데이터를 만들고, 서버를 띄우지 않은 채 앱을 직접 부른다. */
-export async function setup() {
+/** 임시 데이터 폴더에 체험 데이터를 만들고, 서버를 띄우지 않은 채 앱을 직접 부른다. baseUrl은 올림 주소(PUBLIC_URL 역할) */
+export async function setup(options: { baseUrl?: string } = {}) {
+  const base = options.baseUrl ?? BASE
   const dir = mkdtempSync(join(tmpdir(), 'ollim-test-'))
   process.env.DATA_DIR = dir
   // Windows 열쇠 잠금(DPAPI)은 PowerShell을 불러 느리므로 secrets.test.ts에서만 따로 본다.
   process.env.OLLIM_KEY_STORE ??= 'file'
-  const ctx = await openContext({ demo: true, baseUrl: BASE })
+  const ctx = await openContext({ demo: true, baseUrl: base })
   const app = createApp(ctx, { secureCookie: false })
   let cookie = ''
 
@@ -22,7 +23,7 @@ export async function setup() {
     if (!options.noHeader) headers['x-requested-with'] = 'ollim'
     if (body !== undefined) headers['content-type'] = 'application/json'
     if (cookie && !options.anonymous) headers.cookie = cookie
-    const response = await app.fetch(new Request(`${BASE}${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) }))
+    const response = await app.fetch(new Request(`${base}${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) }))
     const setCookie = response.headers.get('set-cookie')
     if (setCookie && !options.anonymous) cookie = setCookie.split(';')[0]
     const text = await response.text()
@@ -41,6 +42,7 @@ export async function setup() {
     ctx,
     app,
     call,
+    dir,
     close() {
       ctx.db.close()
       try {

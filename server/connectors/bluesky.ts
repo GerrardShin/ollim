@@ -1,10 +1,12 @@
-// Bluesky(AT Protocol) 커넥터. 핸들과 앱 비밀번호로 로그인해 게시·지표 수집·알림·답장을 한다.
-// 공개 프로필과 게시물은 로그인 없이 public.api.bsky.app에서 읽는다(경쟁사 분석에 쓴다).
+// Bluesky(AT Protocol) 커넥터. 게시·지표 수집·알림·답장을 한다.
+// 로그인은 두 가지다. Bluesky 로그인(OAuth, 권장)이면 bluesky-oauth.ts가 여는 요청 통로(DPoP)를 쓰고,
+// 앱 비밀번호면 핸들과 앱 비밀번호로 세션을 만든다.
+// 공개 프로필과 게시물은 로그인 없이 public.api.bsky.app에서 읽는다(경쟁사 분석에도 쓴다).
 
 import { normalizeHandle } from '../networks.ts'
 import type { PostKind } from '../networks.ts'
 import { ConnectorError } from './types.ts'
-import type { InboxSnapshot, LiveAccountRef, LiveConnector, PostSnapshot, ProfileSnapshot, PublishInput } from './types.ts'
+import type { InboxSnapshot, LiveAccountRef, LiveConnector, OAuthChannel, PostSnapshot, ProfileSnapshot, PublishInput } from './types.ts'
 
 const PUBLIC_API = 'https://public.api.bsky.app'
 export const DEFAULT_SERVICE = 'https://bsky.social'
@@ -34,15 +36,18 @@ class XrpcError extends Error {
 /** 계정 id → 로그인 세션(이 프로세스 안에서만 보관) */
 const sessions = new Map<number, Session>()
 
-async function xrpc<T>(base: string, nsid: string, options: {
+interface XrpcOptions {
   method?: 'GET' | 'POST'
   params?: Record<string, string | number | undefined>
   json?: unknown
   bytes?: Buffer
   contentType?: string
   token?: string
-} = {}): Promise<T> {
-  const url = new URL(`/xrpc/${nsid}`, base)
+}
+
+/** base가 주소면 그 서버로 바로 보내고, OAuth 요청 통로면 그 통로로 보낸다(인증은 통로가 붙인다). */
+async function xrpc<T>(base: string | OAuthChannel, nsid: string, options: XrpcOptions = {}): Promise<T> {
+  const url = new URL(`/xrpc/${nsid}`, typeof base === 'string' ? base : 'https://pds.invalid')
   for (const [key, value] of Object.entries(options.params ?? {})) {
     if (value !== undefined) url.searchParams.set(key, String(value))
   }
@@ -56,10 +61,12 @@ async function xrpc<T>(base: string, nsid: string, options: {
     headers['content-type'] = options.contentType ?? 'application/octet-stream'
     body = new Uint8Array(options.bytes)
   }
+  const init: RequestInit = { method: options.method ?? (body ? 'POST' : 'GET'), headers, body, signal: AbortSignal.timeout(TIMEOUT) }
   let response: Response
   try {
-    response = await fetch(url, { method: options.method ?? (body ? 'POST' : 'GET'), headers, body, signal: AbortSignal.timeout(TIMEOUT) })
+    response = typeof base === 'string' ? await fetch(url, init) : await base.send(url.pathname + url.search, init)
   } catch (error) {
+    if (error instanceof ConnectorError) throw error
     throw new ConnectorError(`Bluesky에 연결하지 못했습니다(${(error as Error).name === 'TimeoutError' ? '시간 초과' : '네트워크 오류'}).`)
   }
   const data = (await response.json().catch(() => ({}))) as { error?: string; message?: string }
@@ -67,15 +74,23 @@ async function xrpc<T>(base: string, nsid: string, options: {
   return data as T
 }
 
-/** Bluesky 오류를 사람이 읽을 문장으로 바꾼다. */
-function explain(error: unknown): ConnectorError {
+/** Bluesky 오류를 사람이 읽을 문장으로 바꾼다. oauth면 Bluesky 로그인으로 연결한 계정이다. */
+function explain(error: unknown, oauth = false): ConnectorError {
   if (error instanceof ConnectorError) return error
   if (!(error instanceof XrpcError)) return new ConnectorError(`Bluesky 처리 중 오류가 났습니다: ${(error as Error).message}`)
+  const relogin = oauth
+    ? 'Bluesky 로그인이 끝났습니다. 계정 연결 화면에서 다시 연결해 주세요.'
+    : 'Bluesky 로그인 정보가 맞지 않습니다. 핸들과 앱 비밀번호를 다시 확인해 주세요.'
+  // OAuth 토큰에 그 일을 할 권한이 없을 때(Bluesky 쪽 권한 이름이 바뀌었거나 일부만 허락한 경우)
+  if (error.code === 'ScopeMissingError' || (error.status === 403 && /scope/i.test(`${error.code} ${error.message}`))) {
+    return new ConnectorError('Bluesky가 이 작업 권한을 주지 않았습니다. 계정 연결 화면에서 다시 연결해 주세요.', true)
+  }
   switch (error.code) {
     case 'AuthenticationRequired':
     case 'InvalidToken':
     case 'ExpiredToken':
-      return new ConnectorError('Bluesky 로그인 정보가 맞지 않습니다. 핸들과 앱 비밀번호를 다시 확인해 주세요.', true)
+    case 'invalid_token':
+      return new ConnectorError(relogin, true)
     case 'AuthFactorTokenRequired':
       return new ConnectorError('이 계정은 이메일 2단계 인증을 쓰고 있습니다. 일반 비밀번호 대신 앱 비밀번호를 넣어 주세요.', true)
     case 'AccountTakedown':
@@ -89,7 +104,7 @@ function explain(error: unknown): ConnectorError {
     case 'BlobTooLarge':
       return new ConnectorError('이미지가 너무 큽니다. Bluesky는 장당 1MB까지 받습니다.')
     default:
-      if (error.status === 401) return new ConnectorError('Bluesky 로그인 정보가 맞지 않습니다.', true)
+      if (error.status === 401) return new ConnectorError(relogin, true)
       return new ConnectorError(`Bluesky 오류(${error.code}): ${error.message || '알 수 없는 오류'}`)
   }
 }
@@ -134,7 +149,30 @@ async function sessionFor(account: LiveAccountRef, fresh = false): Promise<Sessi
   }
 }
 
-/** 로그인이 필요한 요청. 토큰이 만료됐으면 한 번 다시 로그인해서 재시도한다. */
+/** 로그인한 계정으로 XRPC를 부르는 방법. 앱 비밀번호 세션과 Bluesky 로그인(OAuth)이 같은 모양을 쓴다. */
+interface Caller {
+  did: string
+  handle: string
+  call<T>(nsid: string, options?: XrpcOptions): Promise<T>
+}
+
+/** 로그인이 필요한 요청을 계정의 로그인 방식에 맞춰 보낸다. */
+async function withAccount<T>(account: LiveAccountRef, run: (caller: Caller) => Promise<T>): Promise<T> {
+  if (account.oauth) {
+    // 토큰 갱신과 DPoP 재시도는 요청 통로가 맡는다.
+    const channel = await account.oauth()
+    try {
+      return await run({ did: channel.did, handle: account.handle, call: (nsid, options) => xrpc(channel, nsid, options) })
+    } catch (error) {
+      throw explain(error, true)
+    }
+  }
+  return withSession(account, (session) =>
+    run({ did: session.did, handle: session.handle, call: (nsid, options) => xrpc(session.pds, nsid, { ...options, token: session.accessJwt }) }),
+  )
+}
+
+/** 앱 비밀번호 세션으로 보내는 요청. 토큰이 만료됐으면 한 번 다시 로그인해서 재시도한다. */
 async function withSession<T>(account: LiveAccountRef, run: (session: Session) => Promise<T>): Promise<T> {
   try {
     return await run(await sessionFor(account))
@@ -229,7 +267,8 @@ function toPost(post: BskyPost): PostSnapshot {
   }
 }
 
-async function publicProfile(actor: string): Promise<ProfileSnapshot> {
+/** 공개 프로필(로그인 없이). Bluesky 로그인으로 연결할 때 핸들·이름을 채우는 데도 쓴다. */
+export async function blueskyProfile(actor: string): Promise<ProfileSnapshot> {
   try {
     return toProfile(await xrpc<BskyProfile>(PUBLIC_API, 'app.bsky.actor.getProfile', { params: { actor } }))
   } catch (error) {
@@ -315,21 +354,19 @@ export const bluesky: LiveConnector = {
     } catch (error) {
       throw explain(error)
     }
-    const profile = await publicProfile(session.did).catch(() => ({
+    const profile = await blueskyProfile(session.did).catch(() => ({
       externalId: session.did, handle: session.handle, displayName: '', avatarUrl: '', followers: 0, following: 0, postsCount: 0,
     }))
     return { profile, credentials: { appPassword, service } }
   },
 
   async fetchAccount(account) {
-    return withSession(account, async (session) => {
-      const profile = await publicProfile(session.did)
-      const posts = await publicPosts(session.did, session.did)
-      const data = await xrpc<{ notifications: Notification[] }>(
-        session.pds, 'app.bsky.notification.listNotifications', { params: { limit: 50 }, token: session.accessJwt },
-      )
+    return withAccount(account, async (caller) => {
+      const profile = await blueskyProfile(caller.did)
+      const posts = await publicPosts(caller.did, caller.did)
+      const data = await caller.call<{ notifications: Notification[] }>('app.bsky.notification.listNotifications', { params: { limit: 50 } })
       const inbox: InboxSnapshot[] = data.notifications
-        .filter((n) => ['reply', 'mention', 'quote'].includes(n.reason) && n.author.did !== session.did)
+        .filter((n) => ['reply', 'mention', 'quote'].includes(n.reason) && n.author.did !== caller.did)
         .map((n) => ({
           externalId: n.uri,
           kind: n.reason === 'reply' ? 'comment' : 'mention',
@@ -351,12 +388,10 @@ export const bluesky: LiveConnector = {
     const tooBig = input.media.find((m) => m.data.length > MAX_IMAGE_BYTES)
     if (tooBig) throw new ConnectorError('Bluesky는 사진 한 장에 1MB까지 받습니다. 사진 크기를 줄여 주세요.')
     const text = input.link && !input.text.includes(input.link) ? `${input.text}\n\n${input.link}`.trim() : input.text
-    return withSession(account, async (session) => {
+    return withAccount(account, async (caller) => {
       const images = []
       for (const media of input.media.slice(0, 4)) {
-        const { blob } = await xrpc<{ blob: unknown }>(session.pds, 'com.atproto.repo.uploadBlob', {
-          bytes: media.data, contentType: media.mime, token: session.accessJwt,
-        })
+        const { blob } = await caller.call<{ blob: unknown }>('com.atproto.repo.uploadBlob', { bytes: media.data, contentType: media.mime })
         images.push({ alt: media.alt, image: blob })
       }
       const facets = buildFacets(text)
@@ -368,10 +403,10 @@ export const bluesky: LiveConnector = {
         ...(facets.length && { facets }),
         ...(images.length && { embed: { $type: 'app.bsky.embed.images', images } }),
       }
-      const created = await xrpc<{ uri: string; cid: string }>(session.pds, 'com.atproto.repo.createRecord', {
-        json: { repo: session.did, collection: 'app.bsky.feed.post', record }, token: session.accessJwt,
+      const created = await caller.call<{ uri: string; cid: string }>('com.atproto.repo.createRecord', {
+        json: { repo: caller.did, collection: 'app.bsky.feed.post', record },
       })
-      return { externalId: created.uri, url: webUrl(created.uri, session.handle) }
+      return { externalId: created.uri, url: webUrl(created.uri, caller.handle) }
     })
   },
 
@@ -382,7 +417,7 @@ export const bluesky: LiveConnector = {
     } catch {
       throw new ConnectorError('답장할 원본 글 정보를 찾지 못했습니다.')
     }
-    return withSession(account, async (session) => {
+    return withAccount(account, async (caller) => {
       const facets = buildFacets(text)
       const record = {
         $type: 'app.bsky.feed.post',
@@ -394,15 +429,15 @@ export const bluesky: LiveConnector = {
           parent: { uri: target.uri, cid: target.cid },
         },
       }
-      const created = await xrpc<{ uri: string; cid: string }>(session.pds, 'com.atproto.repo.createRecord', {
-        json: { repo: session.did, collection: 'app.bsky.feed.post', record }, token: session.accessJwt,
+      const created = await caller.call<{ uri: string; cid: string }>('com.atproto.repo.createRecord', {
+        json: { repo: caller.did, collection: 'app.bsky.feed.post', record },
       })
-      return { externalId: created.uri, url: webUrl(created.uri, session.handle) }
+      return { externalId: created.uri, url: webUrl(created.uri, caller.handle) }
     })
   },
 
   async fetchPublic(handle) {
-    const profile = await publicProfile(normalizeBlueskyHandle(handle))
+    const profile = await blueskyProfile(normalizeBlueskyHandle(handle))
     return { profile, posts: await publicPosts(profile.externalId, profile.externalId) }
   },
 }

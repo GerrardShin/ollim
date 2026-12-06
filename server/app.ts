@@ -15,6 +15,7 @@ import {
   SESSION_COOKIE, SESSION_DAYS, callerFromApiKey, checkLoginAllowed, clearLoginFailures, createApiKey, createSession, endSession, hashPassword,
   listApiKeys, recordLoginFailure, revokeApiKey, sessionUser, verifyPassword,
 } from './auth.ts'
+import { blueskyClientMetadata, blueskyJwks, blueskyOAuthStatus, finishBlueskyOAuth, pruneBlueskySessions, startBlueskyOAuth } from './bluesky-oauth.ts'
 import { createBrand, deleteBrand, updateBrand } from './brands.ts'
 import { PROJECT_DIR } from './context.ts'
 import { DEMO_LOGIN } from './demo.ts'
@@ -58,6 +59,7 @@ const Schemas = {
     credentials: z.record(z.string(), z.string().max(500)).optional(),
   }),
   accountPatch: z.object({ status: z.enum(['ok', 'paused']) }),
+  blueskyOAuth: z.object({ brand_id: ID, handle: z.string().max(120).optional(), account_id: ID.optional() }),
   planned: z.object({
     text: z.string().max(70_000),
     media: z.array(z.object({ url: z.string().max(2000), kind: z.enum(['image', 'video']), alt: z.string().max(1000).default(''), name: z.string().max(200).optional() })).max(10),
@@ -198,6 +200,7 @@ export function createApp(ctx: Ctx, options: { secureCookie: boolean }) {
     demoLogin: ctx.demo ? DEMO_LOGIN : null,
     google: { enabled: googleStatus(ctx).enabled, redirect_uri: googleRedirectUri(ctx) },
     ai: aiStatus(ctx),
+    bluesky_oauth: blueskyOAuthStatus(ctx),
     key_store: ctx.secrets.store,
     version: ctx.version,
   }))
@@ -281,6 +284,31 @@ export function createApp(ctx: Ctx, options: { secureCookie: boolean }) {
     }
   })
 
+  // Bluesky 로그인(OAuth)에서 돌아오는 주소. 이 PC 방식이면 127.0.0.1로 들어와 로그인 쿠키가 없다.
+  // 그래서 시작할 때 서버에 암호화해 저장해 둔 요청(state: 한 번만 쓸 수 있고 한 시간 뒤 버림)으로 누가 시작했는지 확인한다.
+  api.get('/bluesky/oauth/callback', async (c) => {
+    const result = await finishBlueskyOAuth(ctx, new URL(c.req.url).searchParams)
+    if (result.ok) {
+      try {
+        await syncAccount(ctx, result.accountId)
+      } catch {
+        // 첫 동기화 실패는 계정 상태(오류 메시지)에 남기고 연결 자체는 유지한다.
+      }
+    }
+    const query = result.ok ? `bluesky=${result.outcome}` : `bluesky_error=${result.code}`
+    return c.redirect(`${ctx.baseUrl}/connections?${query}`, 302)
+  })
+
+  // PUBLIC_URL이 https일 때 Bluesky가 읽어 가는 클라이언트 정보와 공개 열쇠(이 PC 방식이면 404)
+  api.get('/bluesky/oauth/client-metadata.json', async (c) => {
+    const metadata = await blueskyClientMetadata(ctx)
+    return metadata ? c.json(metadata) : c.json({ error: '이 올림은 이 PC 방식으로 Bluesky에 연결합니다.' }, 404)
+  })
+  api.get('/bluesky/oauth/jwks.json', async (c) => {
+    const jwks = await blueskyJwks(ctx)
+    return jwks ? c.json(jwks) : c.json({ error: '이 올림은 이 PC 방식으로 Bluesky에 연결합니다.' }, 404)
+  })
+
   // 여기부터는 로그인이 필요하다.
   api.use('*', async (c, next) => {
     const user = sessionUser(ctx.db, getCookie(c, SESSION_COOKIE))
@@ -311,8 +339,10 @@ export function createApp(ctx: Ctx, options: { secureCookie: boolean }) {
   api.get('/brands', (c) => c.json(listBrands(ctx)))
   api.post('/brands', async (c) => c.json(createBrand(ctx, await readBody(c, Schemas.brand), actor(c))))
   api.patch('/brands/:id', async (c) => c.json(updateBrand(ctx, idParam(c), await readBody(c, Schemas.brand), actor(c))))
-  api.delete('/brands/:id', (c) => {
+  api.delete('/brands/:id', async (c) => {
     deleteBrand(ctx, idParam(c), actor(c))
+    // 브랜드와 함께 지워진 Bluesky 로그인은 Bluesky에도 폐기를 요청한다.
+    await pruneBlueskySessions(ctx)
     return c.json({ ok: true })
   })
 
@@ -320,9 +350,15 @@ export function createApp(ctx: Ctx, options: { secureCookie: boolean }) {
   api.post('/brands/:id/accounts', async (c) => c.json(await addAccount(ctx, idParam(c), await readBody(c, Schemas.account), actor(c))))
   api.patch('/accounts/:id', async (c) => c.json(setAccountStatus(ctx, idParam(c), (await readBody(c, Schemas.accountPatch)).status, actor(c))))
   api.post('/accounts/:id/sync', async (c) => c.json(await syncAccount(ctx, idParam(c))))
-  api.delete('/accounts/:id', (c) => {
+  api.delete('/accounts/:id', async (c) => {
     removeAccount(ctx, idParam(c), actor(c))
+    // 이 계정만 쓰던 Bluesky 로그인은 Bluesky에도 폐기를 요청하고 저장한 토큰을 지운다.
+    await pruneBlueskySessions(ctx)
     return c.json({ ok: true })
+  })
+  api.post('/bluesky/oauth/start', async (c) => {
+    const body = await readBody(c, Schemas.blueskyOAuth)
+    return c.json({ url: await startBlueskyOAuth(ctx, c.get('user').id, body) })
   })
 
   // 분석

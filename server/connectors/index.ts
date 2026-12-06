@@ -1,3 +1,4 @@
+import { blueskyChannel } from '../bluesky-oauth.ts'
 import type { AccountRow, Ctx } from '../domain.ts'
 import type { Network } from '../networks.ts'
 import { bluesky } from './bluesky.ts'
@@ -9,10 +10,14 @@ export function liveConnector(network: Network): LiveConnector | null {
 }
 
 export function liveRef(ctx: Ctx, account: AccountRow): LiveAccountRef {
+  const credentials = ctx.secrets.decryptJson<Record<string, string>>(account.credentials) ?? {}
+  // Bluesky 로그인으로 연결한 계정은 저장해 둔 OAuth 로그인(DID별)으로 요청한다.
+  const did = account.auth === 'oauth' ? credentials.did || account.external_id : ''
   return {
     id: account.id,
     handle: account.handle,
     externalId: account.external_id,
-    credentials: ctx.secrets.decryptJson<Record<string, string>>(account.credentials) ?? {},
+    credentials,
+    ...(did && { oauth: () => blueskyChannel(ctx, did) }),
   }
 }

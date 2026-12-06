@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import type { FormEvent } from 'react'
-import { AlertTriangle, CheckCircle2, Hand, Info, Pause, Play, Plug, RefreshCw, Trash2, XCircle } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, Hand, Info, Pause, Play, Plug, RefreshCw, ShieldCheck, Trash2, XCircle } from 'lucide-react'
 import type { AccountInput, AccountMode, AccountStatus, AccountSummary } from '../../server/types.ts'
+import { BlueskyAuthLine, BlueskyReconnectButton, useBlueskyLogin, useBlueskyResult } from '../bluesky.tsx'
 import { NETWORKS, NETWORK_IDS, dateTimeLabel, normalizeNaverBlogId, num, relativeTime, useAction, useBrand } from '../lib.ts'
 import type { Network } from '../lib.ts'
 import { AccountChip, Empty, ExternalLink, Field, Modal, NetworkIcon, PageHead, Segmented, confirmDialog } from '../ui.tsx'
@@ -11,6 +12,7 @@ export function ConnectionsPage() {
   const { brand } = useBrand()
   const [adding, setAdding] = useState<Network | null>(null)
   const accounts = [...brand.accounts].sort((a, b) => a.id - b.id)
+  useBlueskyResult()
   const countOf = (network: Network) => accounts.filter((account) => account.network === network).length
 
   return (
@@ -155,6 +157,7 @@ function AccountRow({ account }: { account: AccountSummary }) {
             공식 API가 없어 지표·인박스는 제공하지 않습니다. 예약 시각이 되면 '직접 게시 대기'로 바뀌고, 플래너의 복사 화면에서 직접 발행합니다.
           </p>
         )}
+        <BlueskyAuthLine account={account} />
         {account.status === 'error' && account.status_message && (
           <p className="cn-error">
             <AlertTriangle size={14} /> {account.status_message}
@@ -192,6 +195,7 @@ function AccountRow({ account }: { account: AccountSummary }) {
             {manual ? '블로그' : '프로필'}
           </ExternalLink>
         )}
+        <BlueskyReconnectButton account={account} disabled={busy} />
         {!manual && (
           <button
             className="btn btn-sm"
@@ -301,10 +305,15 @@ function ManualAccountModal({ network, onClose }: { network: Network; onClose: (
 }
 
 function AddAccountModal({ network, onClose }: { network: Network; onClose: () => void }) {
-  const { brand } = useBrand()
+  const { brand, state } = useBrand()
   const info = NETWORKS[network]
   const liveAvailable = info.live === 'available'
+  const oauth = state.bluesky_oauth
   const [mode, setMode] = useState<AccountMode>(liveAvailable ? 'live' : 'demo')
+  // Bluesky 실제 연결은 Bluesky 로그인(OAuth)을 먼저 권한다. 쓸 수 없는 주소면 앱 비밀번호만 보인다.
+  const [method, setMethod] = useState<'oauth' | 'password'>(network === 'bluesky' && oauth.available ? 'oauth' : 'password')
+  const login = useBlueskyLogin()
+  const viaOAuth = mode === 'live' && method === 'oauth'
   const [handle, setHandle] = useState('')
   const [displayName, setDisplayName] = useState('')
   const [appPassword, setAppPassword] = useState('')
@@ -315,9 +324,14 @@ function AddAccountModal({ network, onClose }: { network: Network; onClose: () =
   const submit = (event: FormEvent) => {
     event.preventDefault()
     let cleaned = handle.trim().replace(/^@+/, '')
-    if (!cleaned) return setError('핸들을 적어 주세요.')
     // Bluesky는 'name'만 적어도 기본 주소(name.bsky.social)로 알아듣게 한다.
-    if (network === 'bluesky' && !cleaned.includes('.')) cleaned = `${cleaned}.bsky.social`
+    if (network === 'bluesky' && cleaned && !cleaned.includes('.') && !cleaned.startsWith('did:')) cleaned = `${cleaned}.bsky.social`
+    if (viaOAuth) {
+      // 핸들은 비워도 된다(Bluesky 화면에서 고른다). 서버가 로그인 화면 주소를 주면 그리로 넘어간다.
+      setError('')
+      return login.begin({ brand_id: brand.id, ...(cleaned && { handle: cleaned }) })
+    }
+    if (!cleaned) return setError('핸들을 적어 주세요.')
     if (mode === 'live' && !appPassword.trim()) return setError('앱 비밀번호를 적어 주세요.')
     setError('')
     const body: AccountInput =
@@ -343,8 +357,10 @@ function AddAccountModal({ network, onClose }: { network: Network; onClose: () =
       footer={
         <>
           <button className="btn" onClick={onClose}>취소</button>
-          <button className="btn btn-primary" type="submit" form="cn-add-form" disabled={add.isPending}>
-            {add.isPending ? (mode === 'live' ? '연결 확인 중…' : '추가 중…') : mode === 'live' ? '연결하기' : '데모 계정 추가'}
+          <button className="btn btn-primary" type="submit" form="cn-add-form" disabled={add.isPending || login.pending}>
+            {viaOAuth
+              ? login.pending ? 'Bluesky로 이동 중…' : 'Bluesky에서 로그인'
+              : add.isPending ? (mode === 'live' ? '연결 확인 중…' : '추가 중…') : mode === 'live' ? '연결하기' : '데모 계정 추가'}
           </button>
         </>
       }
@@ -372,9 +388,60 @@ function AddAccountModal({ network, onClose }: { network: Network; onClose: () =
           </div>
         )}
 
+        {mode === 'live' && network === 'bluesky' && (
+          oauth.available ? (
+            <Segmented<'oauth' | 'password'>
+              label="로그인 방식"
+              items={[
+                { id: 'oauth', label: 'Bluesky 로그인 (권장)' },
+                { id: 'password', label: '앱 비밀번호' },
+              ]}
+              value={method}
+              onChange={(next) => {
+                setMethod(next)
+                setError('')
+              }}
+            />
+          ) : (
+            <div className="notice">
+              <Info size={16} />
+              <span>{oauth.reason}</span>
+            </div>
+          )
+        )}
+
         {/* 공용 Segmented 버튼은 type이 없어 폼 안에 두면 제출된다. 그래서 입력 칸만 폼으로 감싼다. */}
         <form id="cn-add-form" onSubmit={submit}>
-        {mode === 'live' ? (
+        {viaOAuth ? (
+          <div>
+            <Field label="핸들 (선택)" htmlFor="cn-handle" hint="적으면 Bluesky 로그인 화면에 미리 채워집니다. 비워 두면 Bluesky 화면에서 계정을 고릅니다.">
+              <input
+                id="cn-handle"
+                className="input"
+                autoComplete="off"
+                placeholder="name.bsky.social"
+                value={handle}
+                onChange={(event) => setHandle(event.target.value)}
+              />
+            </Field>
+            <div className="notice" style={{ marginTop: 12 }}>
+              <ShieldCheck size={16} />
+              <span>
+                Bluesky 화면으로 넘어가 로그인하고 허락하면 이 화면으로 돌아옵니다. 올림은 비밀번호를 받지 않고{' '}
+                <strong>글 올리기·사진 올리기·알림 읽기</strong> 권한만 받습니다. 글 지우기·팔로우·프로필 바꾸기·DM은 할 수 없습니다.
+              </span>
+            </div>
+            {oauth.mode === 'loopback' && (
+              <div className="notice warning" style={{ marginTop: 8 }}>
+                <AlertTriangle size={16} />
+                <span>
+                  이 PC에서 연 올림이라 Bluesky가 로그인을 최대 {oauth.session_days}일만 유지합니다. 끝나기 전에 계정 줄의 '다시 연결'을 눌러 주세요(예약한 글과
+                  지표는 그대로 남습니다). 연결은 올림을 켠 이 PC의 브라우저에서 해야 합니다.
+                </span>
+              </div>
+            )}
+          </div>
+        ) : mode === 'live' ? (
           <div>
             <Field label="핸들" htmlFor="cn-handle" hint="예: name.bsky.social 또는 직접 연결한 도메인 핸들">
               <input

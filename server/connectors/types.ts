@@ -56,11 +56,20 @@ export interface PublishInput {
   link: string
 }
 
+/** OAuth로 연결한 계정의 요청 통로. 인증(DPoP)·토큰 갱신은 이 안에서 처리하고, 실패하면 ConnectorError를 던진다. */
+export interface OAuthChannel {
+  did: string
+  /** PDS 기준 경로(예: /xrpc/com.atproto.repo.createRecord)로 요청한다. */
+  send(path: string, init: RequestInit): Promise<Response>
+}
+
 export interface LiveAccountRef {
   id: number
   handle: string
   externalId: string
   credentials: Record<string, string>
+  /** Bluesky 로그인(OAuth)으로 연결한 계정이면 요청 통로를 연다. 앱 비밀번호 계정은 없다. */
+  oauth?: () => Promise<OAuthChannel>
 }
 
 /** 공식 API로 실제 계정과 연결하는 커넥터 */

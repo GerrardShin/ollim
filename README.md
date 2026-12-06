@@ -47,7 +47,7 @@ Every chart has a "view as table" option. Dark mode and phone screens are suppor
 
 | Network | Now | Needed for a live connection |
 |---|---|---|
-| **Bluesky** | **Live**: posting (text and up to 4 photos), follower and post metrics, comment and mention inbox, replies, public-account competitor analysis | Handle + app password |
+| **Bluesky** | **Live**: posting (text and up to 4 photos), follower and post metrics, comment and mention inbox, replies, public-account competitor analysis | Bluesky sign-in (OAuth, recommended) or handle + app password |
 | Instagram · Facebook · Threads | Demo account | Meta developer app and permission review |
 | X | Demo account | Paid X API plan (Basic or higher) |
 | LinkedIn | Demo account | Community Management API approval |
@@ -146,9 +146,24 @@ You can sign in to Ollim with a Google account, alongside email and password.
 - The authorization code flow uses PKCE, a state bound to a browser cookie, and a nonce. The client secret is stored encrypted and never shown again.
 - An admin created with Google has no password. Create one in My account so you can still sign in if Google has problems.
 
+### Bluesky sign-in (OAuth)
+
+You can connect a Bluesky account without giving Ollim any password. In **Connections > Bluesky**, choose **Bluesky sign-in**, sign in on Bluesky's page and approve.
+
+- Ollim asks only for what it uses: creating posts and replies, uploading images, and reading notifications for the inbox. It cannot delete posts, follow anyone, change your profile or read DMs.
+- Tokens are bound to a key on this machine with DPoP, so a copied token alone does not work. They are stored encrypted.
+- How long the sign-in lasts depends on Ollim's address:
+  - Opened on this machine (`http://localhost`, the default): Bluesky treats Ollim as a public client and keeps the sign-in for at most 14 days. Press **Reconnect** on the account before then; scheduled posts and metrics stay. Connect from a browser on the machine that runs Ollim, because Bluesky sends you back to `http://127.0.0.1:<port>`.
+  - `PUBLIC_URL` is a public `https://` address: Ollim serves its client metadata and public key, Bluesky treats it as a confidential client, and the sign-in lasts much longer (up to 2 years, and it ends after 3 months without use). Bluesky must be able to reach that address.
+  - Any other address (for example `http://192.168.x.x`): only app passwords work.
+- An account connected with an app password can be switched with **Switch to Bluesky sign-in**. Ollim then deletes the stored app password; revoke it in Bluesky's settings as well.
+- Removing an account asks Bluesky to revoke its sign-in.
+
 ### Security
 
-- Passwords are hashed with scrypt. Social app passwords, AI API keys (Claude, xAI) and the Google client secret are encrypted with AES-256-GCM. Only hashes of API keys and sessions are stored.
+- Passwords are hashed with scrypt. Bluesky sign-in tokens, social app passwords, AI API keys (Claude, xAI) and the Google client secret are encrypted with AES-256-GCM. Only hashes of API keys and sessions are stored.
+- On Windows, the encryption key itself is locked to your Windows account with DPAPI (`data/secret.key.dpapi`). A copy of the data folder cannot be opened on another PC or under another Windows account. An older plain `data/secret.key` is locked and removed on the next start. On other systems the key stays in `data/secret.key` (mode 600).
+- Because of that, a backup of the data folder restores only on the same PC and Windows account. Anywhere else you reconnect social accounts and re-enter API keys. If you need to move between machines, set `OLLIM_SECRET` before saving any secrets.
 - State-changing requests need a header only the web app sends (blocks cross-site request forgery), and a Content Security Policy is set. Ten failed sign-ins lock sign-in for 15 minutes.
 - Media URLs received over MCP cannot point at the local network or this machine.
 - To open Ollim from other devices, set `HOST=0.0.0.0` and `PUBLIC_URL`, and run it behind an HTTPS reverse proxy with `COOKIE_SECURE=1`. Create the first admin on this machine first. Demo mode has a public password, so it only listens on this machine.
@@ -165,13 +180,13 @@ server/
   planner.ts      saving, checking and scheduled publishing of posts
   sync.ts         account and competitor connection and sync    inbox.ts  inbox
   ai.ts           in-app AI (Claude, Grok)    reports.ts  reports    linkpage.ts  smart link
-  google.ts       Google sign-in
+  google.ts       Google sign-in    bluesky-oauth.ts  Bluesky sign-in (OAuth)
   connectors/     live connections (bluesky.ts)
   simulate.ts     demo data simulator    demo.ts  demo data
   db.ts auth.ts secrets.ts media.ts time.ts networks.ts types.ts ...
 src/              React app (one screen per menu in pages/)
-tests/            API, MCP (HTTP and stdio), Google sign-in, AI and calculation tests (npm test)
-data/             app.db, demo.db, media/, secret.key (not in git)
+tests/            API, MCP (HTTP and stdio), Google sign-in, Bluesky sign-in, key storage, AI and calculation tests (npm test)
+data/             app.db, demo.db, media/, secret.key.dpapi or secret.key (not in git)
 ```
 
 ### Environment variables
@@ -181,9 +196,10 @@ data/             app.db, demo.db, media/, secret.key (not in git)
 | `HOST` | Address to listen on | `127.0.0.1` |
 | `PORT` | Port | real 4400 / demo 4410 |
 | `DATA_DIR` | Data folder | `./data` |
-| `PUBLIC_URL` | Address users reach from outside (used for smart links and MCP setup) | `http://localhost:<port>` |
+| `PUBLIC_URL` | Address users reach from outside (used for smart links, MCP setup and how Bluesky sign-in works) | `http://localhost:<port>` |
 | `COOKIE_SECURE` | Set to `1` behind HTTPS | off |
-| `OLLIM_SECRET` | Encryption key for secrets (otherwise `data/secret.key`) | none |
+| `OLLIM_SECRET` | Passphrase the encryption key is made from (otherwise a random key in `data/secret.key.dpapi` on Windows, or `data/secret.key`) | none |
+| `OLLIM_KEY_STORE` | `file` keeps a new key in plain `data/secret.key` even on Windows (not recommended; a key that is already locked keeps being used) | none |
 | `GOOGLE_CLIENT_ID` · `GOOGLE_CLIENT_SECRET` | OAuth client for Google sign-in (can also be set on the page) | none |
 | `OLLIM_AI_PROVIDER` | In-app AI provider, `claude` or `grok` (fixes it; otherwise picked on the page) | none |
 | `ANTHROPIC_API_KEY` | Claude API key | none |
@@ -247,7 +263,7 @@ Stack: Node.js 24 (TypeScript run directly, Hono, built-in `node:sqlite`) · Rea
 
 | 네트워크 | 지금 | 실제 연결에 필요한 것 |
 |---|---|---|
-| **Bluesky** | **실제 연결**: 게시(글·사진 4장까지), 팔로워·게시물 지표 수집, 댓글·멘션 인박스, 답장, 공개 계정 경쟁사 분석 | 핸들 + 앱 비밀번호 |
+| **Bluesky** | **실제 연결**: 게시(글·사진 4장까지), 팔로워·게시물 지표 수집, 댓글·멘션 인박스, 답장, 공개 계정 경쟁사 분석 | Bluesky 로그인(OAuth, 권장) 또는 핸들 + 앱 비밀번호 |
 | Instagram · Facebook · Threads | 데모 계정 | Meta 개발자 앱과 권한 심사 |
 | X | 데모 계정 | X API 유료 요금제(Basic 이상) |
 | LinkedIn | 데모 계정 | Community Management API 승인 |
@@ -337,9 +353,24 @@ claude mcp add --transport http ollim http://localhost:4400/mcp --header "Author
 - 승인 코드 흐름에 PKCE, 브라우저 쿠키에 묶은 state, nonce를 씁니다. 보안 비밀번호는 암호화해 저장하고 화면에 다시 보여 주지 않습니다.
 - Google 계정으로 만든 관리자는 비밀번호가 없습니다. 내 계정에서 비밀번호를 만들어 두면 Google 쪽에 문제가 생겨도 로그인할 수 있습니다.
 
+### Bluesky 로그인 (OAuth)
+
+올림에 비밀번호를 주지 않고 Bluesky 계정을 연결할 수 있습니다. **계정 연결 > Bluesky**에서 **Bluesky 로그인**을 고르고, Bluesky 화면에서 로그인해 허락하면 됩니다.
+
+- 올림은 쓰는 권한만 받습니다. 글·답글 만들기, 사진 올리기, 인박스에 넣을 알림 읽기입니다. 글 지우기, 팔로우, 프로필 바꾸기, DM 읽기는 할 수 없습니다.
+- 토큰은 DPoP로 이 PC의 열쇠에 묶여 있어 토큰만 복사해서는 쓸 수 없습니다. 저장할 때는 암호화합니다.
+- 로그인이 유지되는 기간은 올림 주소에 따라 다릅니다.
+  - 이 PC에서 열 때(`http://localhost`, 기본값): Bluesky가 올림을 공개 클라이언트로 보고 로그인을 최대 14일만 유지합니다. 그 전에 계정 줄의 **다시 연결**을 눌러 주세요. 예약한 글과 지표는 그대로 남습니다. Bluesky가 `http://127.0.0.1:포트`로 돌려보내므로 올림을 켠 PC의 브라우저에서 연결해야 합니다.
+  - `PUBLIC_URL`이 `https://` 공개 주소일 때: 올림이 클라이언트 정보와 공개 열쇠를 내보이고, Bluesky가 기밀 클라이언트로 봐서 로그인이 훨씬 오래 갑니다(최대 2년, 3개월 동안 안 쓰면 끝남). Bluesky가 그 주소에 들어올 수 있어야 합니다.
+  - 그 밖의 주소(예: `http://192.168.x.x`): 앱 비밀번호만 쓸 수 있습니다.
+- 앱 비밀번호로 연결한 계정은 **Bluesky 로그인으로 바꾸기**로 옮길 수 있습니다. 이때 올림에 저장한 앱 비밀번호는 지우니, Bluesky 설정에서도 그 앱 비밀번호를 폐기해 주세요.
+- 계정 연결을 해제하면 Bluesky에도 로그인 폐기를 요청합니다.
+
 ### 보안
 
-- 비밀번호는 scrypt 해시, 소셜 계정 앱 비밀번호·AI API 키(Claude, xAI)·Google 클라이언트 보안 비밀번호는 AES-256-GCM으로 암호화, API 키와 세션은 해시만 저장합니다.
+- 비밀번호는 scrypt 해시, Bluesky 로그인 토큰·소셜 계정 앱 비밀번호·AI API 키(Claude, xAI)·Google 클라이언트 보안 비밀번호는 AES-256-GCM으로 암호화, API 키와 세션은 해시만 저장합니다.
+- Windows에서는 암호를 푸는 열쇠 자체를 Windows 계정으로 잠가 둡니다(DPAPI, `data/secret.key.dpapi`). 데이터 폴더를 통째로 가져가도 다른 PC나 다른 Windows 계정에서는 열 수 없습니다. 예전의 평문 `data/secret.key`는 다음에 켤 때 잠그고 지웁니다. 다른 운영체제에서는 `data/secret.key`(권한 600)에 둡니다.
+- 그래서 데이터 폴더 백업은 같은 PC의 같은 Windows 계정에서만 그대로 되살아납니다. 다른 곳에서는 소셜 계정을 다시 연결하고 API 키를 다시 넣어야 합니다. 여러 PC를 오가야 하면 비밀값을 넣기 전에 `OLLIM_SECRET`을 정해 두세요.
 - 상태를 바꾸는 요청은 화면만 붙이는 헤더가 있어야 하고(다른 사이트의 위조 요청 차단), 보안 헤더(CSP)를 겁니다. 로그인은 실패 10번이면 15분 막힙니다.
 - MCP가 받은 외부 미디어 주소는 내부망·이 PC 주소로 가지 못하게 막습니다.
 - 다른 기기에서 열려면 `HOST=0.0.0.0`과 `PUBLIC_URL`을 정하고, HTTPS 리버스 프록시 뒤에서 `COOKIE_SECURE=1`로 실행하세요. 첫 관리자 계정은 이 PC에서 먼저 만들어야 합니다. 체험 모드는 비밀번호가 공개돼 있어 이 PC에서만 열립니다.
@@ -356,13 +387,13 @@ server/
   planner.ts      게시물 저장·검사·예약 게시
   sync.ts         계정·경쟁사 연결과 동기화    inbox.ts  인박스
   ai.ts           앱 안의 AI(Claude, Grok)    reports.ts  리포트    linkpage.ts  스마트 링크
-  google.ts       Google 로그인
+  google.ts       Google 로그인    bluesky-oauth.ts  Bluesky 로그인(OAuth)
   connectors/     실제 연결(bluesky.ts)
   simulate.ts     데모 데이터 시뮬레이터    demo.ts  체험 데이터
   db.ts auth.ts secrets.ts media.ts time.ts networks.ts types.ts ...
 src/              React 화면(pages/에 메뉴별 화면)
-tests/            API·MCP(HTTP·stdio)·Google 로그인·AI·계산 테스트(npm test)
-data/             app.db, demo.db, media/, secret.key (git에 넣지 않음)
+tests/            API·MCP(HTTP·stdio)·Google 로그인·Bluesky 로그인·열쇠 보관·AI·계산 테스트(npm test)
+data/             app.db, demo.db, media/, secret.key.dpapi 또는 secret.key (git에 넣지 않음)
 ```
 
 ### 환경 변수
@@ -372,9 +403,10 @@ data/             app.db, demo.db, media/, secret.key (git에 넣지 않음)
 | `HOST` | 서버가 들을 주소 | `127.0.0.1` |
 | `PORT` | 포트 | 실제 4400 / 체험 4410 |
 | `DATA_DIR` | 데이터 폴더 | `./data` |
-| `PUBLIC_URL` | 바깥에서 들어오는 주소(스마트 링크·MCP 안내에 씀) | `http://localhost:포트` |
+| `PUBLIC_URL` | 바깥에서 들어오는 주소(스마트 링크·MCP 안내, Bluesky 로그인 방식에 씀) | `http://localhost:포트` |
 | `COOKIE_SECURE` | HTTPS 뒤에서 `1`로 | 꺼짐 |
-| `OLLIM_SECRET` | 비밀값 암호화 열쇠(없으면 `data/secret.key`) | 없음 |
+| `OLLIM_SECRET` | 비밀값 암호화 열쇠를 만드는 문구(없으면 Windows는 `data/secret.key.dpapi`, 그 밖에는 `data/secret.key`의 무작위 열쇠) | 없음 |
+| `OLLIM_KEY_STORE` | `file`이면 Windows에서도 새 열쇠를 평문 `data/secret.key`에 둠(권장하지 않음, 이미 잠근 열쇠는 계속 씀) | 없음 |
 | `GOOGLE_CLIENT_ID` · `GOOGLE_CLIENT_SECRET` | Google 로그인 OAuth 클라이언트(화면에서 넣어도 됨) | 없음 |
 | `OLLIM_AI_PROVIDER` | 앱 안의 AI, `claude` 또는 `grok`(정하면 고정, 없으면 화면에서 고름) | 없음 |
 | `ANTHROPIC_API_KEY` | Claude API 키 | 없음 |
