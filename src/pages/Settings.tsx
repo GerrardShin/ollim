@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { Building2, Check, Database, Info, KeyRound, Plus, Save, Sparkles, Trash2, UserRound } from 'lucide-react'
+import { Building2, Check, Database, Info, KeyRound, Lock, LockOpen, Plus, Save, Sparkles, Trash2, UserRound } from 'lucide-react'
 import { offsetLabel } from '../../server/time.ts'
 import type { Brand, BrandInput, GoogleStatus } from '../../server/types.ts'
 import { GoogleButton, GoogleConfigForm, GoogleMark, useGoogleResult } from '../google.tsx'
@@ -530,6 +530,25 @@ function AboutTab() {
             )}
             <Link to="/ai" className="small" style={{ marginLeft: 8 }}>AI · MCP 설정</Link>
           </dd>
+          <dt>비밀 열쇠</dt>
+          <dd>
+            {state.key_store === 'file' ? (
+              <span className="badge badge-warning">
+                <LockOpen /> 파일에 그대로
+              </span>
+            ) : (
+              <span className="badge badge-good">
+                <Lock /> {state.key_store === 'dpapi' ? 'Windows 계정으로 잠금' : '환경 변수'}
+              </span>
+            )}
+            <span className="small muted" style={{ marginLeft: 8 }}>
+              {state.key_store === 'dpapi'
+                ? 'data/secret.key.dpapi (DPAPI)'
+                : state.key_store === 'env'
+                  ? 'OLLIM_SECRET'
+                  : 'data/secret.key'}
+            </span>
+          </dd>
         </dl>
       </section>
       <section className="card">
@@ -548,7 +567,12 @@ function AboutTab() {
         <div className="notice" style={{ marginTop: 12 }}>
           <Info size={16} />
           <span>
-            백업하려면 올림 서버를 끈 뒤 <code className="mono">data</code> 폴더를 통째로 복사해 두세요. 연결한 계정의 앱 비밀번호와 API 키는 이 폴더 안에 암호화되어 저장됩니다.
+            백업하려면 올림 서버를 끈 뒤 <code className="mono">data</code> 폴더를 통째로 복사해 두세요. 연결한 계정의 로그인 정보와 API 키는 이 폴더 안에 암호화되어 저장됩니다.{' '}
+            {state.key_store === 'dpapi'
+              ? '암호를 푸는 열쇠는 이 PC의 Windows 계정으로 잠겨 있어서, 다른 PC나 다른 Windows 계정에서 백업을 열면 소셜 계정 연결과 API 키를 다시 넣어야 합니다.'
+              : state.key_store === 'env'
+                ? '암호를 푸는 열쇠는 OLLIM_SECRET 값에서 만듭니다. 이 값을 잃으면 저장한 비밀값을 풀 수 없으니 따로 안전하게 보관하세요.'
+                : '암호를 푸는 열쇠(secret.key)도 같은 폴더에 그대로 있어서, 백업을 가진 사람은 비밀값을 풀 수 있습니다. 백업을 조심해서 보관하세요.'}
           </span>
         </div>
       </section>

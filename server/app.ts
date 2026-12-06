@@ -198,6 +198,7 @@ export function createApp(ctx: Ctx, options: { secureCookie: boolean }) {
     demoLogin: ctx.demo ? DEMO_LOGIN : null,
     google: { enabled: googleStatus(ctx).enabled, redirect_uri: googleRedirectUri(ctx) },
     ai: aiStatus(ctx),
+    key_store: ctx.secrets.store,
     version: ctx.version,
   }))
 

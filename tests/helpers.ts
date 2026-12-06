@@ -11,6 +11,8 @@ export const BASE = 'http://test.local'
 export async function setup() {
   const dir = mkdtempSync(join(tmpdir(), 'ollim-test-'))
   process.env.DATA_DIR = dir
+  // Windows 열쇠 잠금(DPAPI)은 PowerShell을 불러 느리므로 secrets.test.ts에서만 따로 본다.
+  process.env.OLLIM_KEY_STORE ??= 'file'
   const ctx = await openContext({ demo: true, baseUrl: BASE })
   const app = createApp(ctx, { secureCookie: false })
   let cookie = ''

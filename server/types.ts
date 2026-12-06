@@ -161,6 +161,8 @@ export interface AppState {
   /** 로그인·첫 설정 화면의 'Google로 로그인' 버튼과 설정 안내에 쓴다 */
   google: { enabled: boolean; redirect_uri: string }
   ai: AiStatus
+  /** 비밀값을 잠그는 열쇠를 둔 곳(env: OLLIM_SECRET, dpapi: Windows 계정으로 잠금, file: 평문 파일) */
+  key_store: 'env' | 'dpapi' | 'file'
   version: string
 }
 

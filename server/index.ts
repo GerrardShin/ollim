@@ -2,7 +2,7 @@
 //   node --disable-warning=ExperimentalWarning server/index.ts           실제 모드(data/app.db, 포트 4400)
 //   node --disable-warning=ExperimentalWarning server/index.ts --demo    체험 모드(data/demo.db, 포트 4410)
 // 옵션: --reset(체험 데이터 새로 만들기) --open(브라우저 열기)
-// 환경 변수: HOST, PORT, DATA_DIR, PUBLIC_URL, COOKIE_SECURE=1, OLLIM_SECRET,
+// 환경 변수: HOST, PORT, DATA_DIR, PUBLIC_URL, COOKIE_SECURE=1, OLLIM_SECRET, OLLIM_KEY_STORE=file(Windows에서도 평문 열쇠 파일),
 //           OLLIM_AI_PROVIDER(claude|grok), ANTHROPIC_API_KEY, OLLIM_AI_MODEL, XAI_API_KEY, OLLIM_GROK_MODEL,
 //           GOOGLE_CLIENT_ID·GOOGLE_CLIENT_SECRET(Google 로그인)
 
