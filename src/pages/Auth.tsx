@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { LogIn, LogOut, Plus, Sparkles, UserPlus } from 'lucide-react'
+import { KeyRound, LogIn, LogOut, Mail, Plus, Sparkles, UserPlus } from 'lucide-react'
 import type { AppState, Brand, BrandInput } from '../../server/types.ts'
 import { GoogleButton, GoogleConfigForm, useGoogleResult } from '../google.tsx'
 import { ApiError, request, saveBrandId } from '../lib.ts'
@@ -9,7 +9,7 @@ import { Field } from '../ui.tsx'
 import { BRAND_COLORS, ColorPicker, TimeZoneSelect } from './Settings.tsx'
 import './Auth.css'
 
-// 로그인 전 화면 세 가지(로그인, 첫 관리자 만들기, 첫 브랜드 만들기).
+// 로그인 전 화면(로그인, 비밀번호 초기화, 임시 비밀번호 뒤 새 비밀번호, 첫 관리자 만들기, 첫 브랜드 만들기).
 // 브랜드를 고르기 전에 쓰이므로 useBrand()를 쓰지 않는다.
 
 function AuthCard({ title, sub, children, foot }: { title: string; sub: ReactNode; children: ReactNode; foot?: ReactNode }) {
@@ -52,9 +52,12 @@ function useSubmit() {
 export function Login({ state }: { state: AppState }) {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [forgot, setForgot] = useState(false)
   const { busy, error, run } = useSubmit()
   const google = useGoogleResult()
   const demo = state.demoLogin
+
+  if (forgot) return <ForgotPassword state={state} initialEmail={email} onBack={() => setForgot(false)} />
 
   const submit = (event: FormEvent) => {
     event.preventDefault()
@@ -115,6 +118,11 @@ export function Login({ state }: { state: AppState }) {
           <LogIn size={16} /> {busy ? '확인 중…' : '로그인'}
         </button>
       </form>
+      {state.password_reset.enabled && (
+        <button type="button" className="auth-link" onClick={() => setForgot(true)}>
+          비밀번호를 잊으셨나요?
+        </button>
+      )}
       {state.google.enabled && (
         <>
           <div className="auth-or">또는</div>
@@ -123,6 +131,112 @@ export function Login({ state }: { state: AppState }) {
           </GoogleButton>
         </>
       )}
+    </AuthCard>
+  )
+}
+
+/** 가입한 이메일로 임시 비밀번호 받기. 가입 여부와 상관없이 같은 안내를 보여 준다. */
+function ForgotPassword({ state, initialEmail, onBack }: { state: AppState; initialEmail: string; onBack: () => void }) {
+  const [email, setEmail] = useState(initialEmail)
+  const [sent, setSent] = useState(false)
+  const { busy, error, run } = useSubmit()
+  const minutes = state.password_reset.minutes
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault()
+    void run(async () => {
+      await request('POST', '/password-reset', { email: email.trim() })
+      setSent(true)
+    }, '요청하지 못했습니다.')
+  }
+
+  return (
+    <AuthCard title="비밀번호 초기화" sub="가입한 이메일로 임시 비밀번호를 보내 드립니다.">
+      {sent ? (
+        <div className="auth-sent" role="status">
+          <p>
+            가입된 이메일이면 임시 비밀번호를 보냈습니다. {minutes}분 안에 그 비밀번호로 로그인하면 새 비밀번호를 정하게 됩니다.
+          </p>
+          <p className="small muted">
+            메일이 오지 않으면 스팸함을 확인해 주세요. 지금 비밀번호는 임시 비밀번호로 로그인하기 전까지 그대로입니다.
+          </p>
+        </div>
+      ) : (
+        <form className="auth-form" onSubmit={submit}>
+          <Field label="가입한 이메일" htmlFor="reset-email">
+            <input
+              id="reset-email"
+              className="input"
+              type="email"
+              autoComplete="username"
+              required
+              value={email}
+              onChange={(event) => setEmail(event.target.value)}
+            />
+          </Field>
+          {error && <p className="field-error auth-error" role="alert">{error}</p>}
+          <button className="btn btn-primary auth-submit" disabled={busy}>
+            <Mail size={16} /> {busy ? '보내는 중…' : '임시 비밀번호 보내기'}
+          </button>
+        </form>
+      )}
+      <button type="button" className="auth-link" onClick={onBack}>
+        로그인으로 돌아가기
+      </button>
+    </AuthCard>
+  )
+}
+
+/** 임시 비밀번호로 로그인한 뒤: 새 비밀번호를 정해야 다른 화면으로 갈 수 있다. */
+export function ChangePassword({ state }: { state: AppState }) {
+  const [form, setForm] = useState({ next: '', confirm: '' })
+  const { busy, error, setError, run } = useSubmit()
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault()
+    if (form.next.length < 8) return setError('새 비밀번호는 8자 이상으로 정해 주세요.')
+    if (form.next !== form.confirm) return setError('새 비밀번호 확인이 일치하지 않습니다.')
+    void run(() => request('POST', '/me/password', { current: '', next: form.next }), '비밀번호를 바꾸지 못했습니다.')
+  }
+
+  return (
+    <AuthCard
+      title="새 비밀번호 정하기"
+      sub={`임시 비밀번호로 로그인했습니다. 계속하려면 ${state.user?.email ?? ''} 계정의 새 비밀번호를 정해 주세요.`}
+      foot={
+        <button type="button" className="btn btn-ghost btn-sm" onClick={() => void run(() => request('POST', '/logout'), '로그아웃하지 못했습니다.')}>
+          <LogOut size={14} /> 로그아웃
+        </button>
+      }
+    >
+      <form className="auth-form" onSubmit={submit}>
+        <Field label="새 비밀번호" htmlFor="change-next" hint="8자 이상으로 정해 주세요.">
+          <input
+            id="change-next"
+            className="input"
+            type="password"
+            autoComplete="new-password"
+            required
+            value={form.next}
+            onChange={(event) => setForm({ ...form, next: event.target.value })}
+          />
+        </Field>
+        <Field label="새 비밀번호 확인" htmlFor="change-confirm">
+          <input
+            id="change-confirm"
+            className="input"
+            type="password"
+            autoComplete="new-password"
+            required
+            value={form.confirm}
+            onChange={(event) => setForm({ ...form, confirm: event.target.value })}
+          />
+        </Field>
+        {error && <p className="field-error auth-error" role="alert">{error}</p>}
+        <button className="btn btn-primary auth-submit" disabled={busy}>
+          <KeyRound size={16} /> {busy ? '저장 중…' : '새 비밀번호로 시작하기'}
+        </button>
+      </form>
     </AuthCard>
   )
 }

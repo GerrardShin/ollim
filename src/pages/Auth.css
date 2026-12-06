@@ -137,3 +137,27 @@
   margin: 0 0 12px;
   line-height: 1.6;
 }
+
+/* 비밀번호를 잊었을 때·로그인으로 돌아가기 같은 글자 버튼 */
+.auth-link {
+  display: block;
+  margin: 14px auto 0;
+  padding: 2px 4px;
+  border: 0;
+  background: none;
+  color: var(--accent-text);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.auth-link:hover {
+  text-decoration: underline;
+}
+
+.auth-sent {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  line-height: 1.6;
+}

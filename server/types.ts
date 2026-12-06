@@ -3,7 +3,10 @@
 // ─ 엔드포인트 목록 (모두 /api 아래, 로그인 쿠키 필요. 표시가 없으면 JSON) ─
 // GET    /state                              → AppState (로그인 없이 호출 가능)
 // POST   /setup {name,email,password}        첫 관리자 계정 만들기
-// POST   /login {email,password} · POST /logout · POST /me/password {current,next}  (비밀번호가 없는 계정은 current를 비워 보낸다)
+// POST   /login {email,password} · POST /logout · POST /me/password {current,next}  (비밀번호가 없는 계정이나 임시 비밀번호로 들어온 세션은 current를 비워 보낸다)
+// POST   /password-reset {email}             → { ok }  (로그인 없이. 가입한 이메일이면 임시 비밀번호 메일을 보낸다. 가입 여부와 상관없이 같은 답)
+// GET    /mail · PUT /mail MailInput · DELETE /mail → MailStatus   (메일 보내기 SMTP 설정)
+// POST   /mail/test                          → { ok }  (내 이메일로 시험 메일)
 // GET    /auth/google/start?purpose=login|setup|link   Google 로그인 화면으로 보낸다(브라우저가 직접 여는 주소, 302)
 // GET    /auth/google/callback               Google이 돌려보내는 주소. 끝나면 / 또는 /settings?tab=account 로 보낸다
 //                                            (실패하면 ?google_error=코드, 연결에 성공하면 ?google=linked)
@@ -91,6 +94,38 @@ export interface Me {
   has_password: boolean
   /** 묶은 Google 계정의 이메일. 묶지 않았으면 null */
   google_email: string | null
+  /** 임시 비밀번호로 로그인했다. 새 비밀번호를 정하기 전까지 다른 기능을 쓸 수 없다 */
+  must_change_password: boolean
+}
+
+/** 메일 보안 방식. ssl: 처음부터 TLS(보통 465), starttls: 붙은 뒤 STARTTLS(보통 587) */
+export type MailSecurity = 'ssl' | 'starttls'
+
+/** 메일 보내기(SMTP) 설정. 비밀번호는 돌려주지 않는다 */
+export interface MailStatus {
+  /** 비밀번호를 잊었을 때 임시 비밀번호를 보낼 수 있는지 */
+  enabled: boolean
+  /** 설정을 어디서 읽었는지(env: SMTP_* 환경 변수) */
+  source: 'env' | 'settings' | null
+  host: string | null
+  port: number | null
+  security: MailSecurity | null
+  user: string | null
+  /** 보내는 사람 주소(비우면 user) */
+  from: string | null
+  password_set: boolean
+  /** 저장한 비밀번호를 풀 수 없다(암호화 열쇠가 바뀌었을 때). 다시 넣어야 한다 */
+  password_unreadable: boolean
+}
+
+export interface MailInput {
+  host: string
+  port: number
+  security: MailSecurity
+  user: string
+  /** 비우면 저장해 둔 비밀번호를 그대로 쓴다 */
+  password?: string
+  from?: string
 }
 
 /** Bluesky 로그인(OAuth)으로 계정을 연결할 수 있는지 */
@@ -177,6 +212,8 @@ export interface AppState {
   google: { enabled: boolean; redirect_uri: string }
   ai: AiStatus
   bluesky_oauth: BlueskyOAuthStatus
+  /** 로그인 화면에 '비밀번호를 잊으셨나요?'를 보여 줄지(메일 설정이 있고 체험 모드가 아닐 때) */
+  password_reset: { enabled: boolean; minutes: number }
   /** 비밀값을 잠그는 열쇠를 둔 곳(env: OLLIM_SECRET, dpapi: Windows 계정으로 잠금, file: 평문 파일) */
   key_store: 'env' | 'dpapi' | 'file'
   version: string

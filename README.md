@@ -146,6 +146,22 @@ You can sign in to Ollim with a Google account, alongside email and password.
 - The authorization code flow uses PKCE, a state bound to a browser cookie, and a nonce. The client secret is stored encrypted and never shown again.
 - An admin created with Google has no password. Create one in My account so you can still sign in if Google has problems.
 
+### Password reset by email
+
+If you forget your password, Ollim can email a temporary password to the address you signed up with. Set up outgoing mail first in **Settings > My account > Sending mail**. The **Forgot your password?** link appears on the sign-in page only after that.
+
+1. Press **Gmail** or **Naver** to fill in the server, or enter your provider's SMTP server, port and security (SSL/TLS, usually port 465, or STARTTLS, usually port 587).
+2. Enter the user name (usually the full email address) and the password. Most providers need an app password. For Gmail, turn on 2-Step Verification and create one under [App passwords](https://myaccount.google.com/apppasswords). For Naver, allow SMTP in Naver Mail settings (POP3/IMAP).
+3. Press **Send a test email**. It goes only to your own Ollim email address.
+
+You can also set it with `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURITY`, `SMTP_USER`, `SMTP_PASSWORD` and `SMTP_FROM`, for example in `.env`. These win over the page.
+
+- The temporary password works once, within 30 minutes. Only its hash is stored.
+- Your current password keeps working until the temporary one is used, so a reset requested by someone else cannot lock you out.
+- Signing in with the temporary password asks for a new password before anything else. Setting it signs out your other devices.
+- The answer is the same whether or not the email is registered, and the mail is sent after answering, so the page does not reveal who has an account. Each address can ask 3 times an hour, and all addresses together 20 times an hour.
+- The SMTP password is encrypted like other secrets and never shown again. Demo mode does not send mail.
+
 ### Bluesky sign-in (OAuth)
 
 You can connect a Bluesky account without giving Ollim any password. In **Connections > Bluesky**, choose **Bluesky sign-in**, sign in on Bluesky's page and approve.
@@ -176,7 +192,7 @@ Ollim needs a computer that stays on: it keeps its own database and media and pu
 
 ### Security
 
-- Passwords are hashed with scrypt. Bluesky sign-in tokens, social app passwords, AI API keys (Claude, xAI) and the Google client secret are encrypted with AES-256-GCM. Only hashes of API keys and sessions are stored.
+- Passwords are hashed with scrypt. Bluesky sign-in tokens, social app passwords, AI API keys (Claude, xAI), the Google client secret and the SMTP password are encrypted with AES-256-GCM. Only hashes of API keys, sessions and temporary passwords are stored.
 - On Windows, the encryption key itself is locked to your Windows account with DPAPI (`data/secret.key.dpapi`). A copy of the data folder cannot be opened on another PC or under another Windows account. An older plain `data/secret.key` is locked and removed on the next start. On other systems the key stays in `data/secret.key` (mode 600).
 - Because of that, a backup of the data folder restores only on the same PC and Windows account. Anywhere else you reconnect social accounts and re-enter API keys. If you need to move between machines, set `OLLIM_SECRET` before saving any secrets.
 - State-changing requests need a header only the web app sends (blocks cross-site request forgery), and a Content Security Policy is set. Ten failed sign-ins lock sign-in for 15 minutes.
@@ -218,6 +234,8 @@ In real mode, Ollim also reads `.env` in the project folder (see `.env.example`)
 | `OLLIM_SECRET` | Passphrase the encryption key is made from (otherwise a random key in `data/secret.key.dpapi` on Windows, or `data/secret.key`) | none |
 | `OLLIM_KEY_STORE` | `file` keeps a new key in plain `data/secret.key` even on Windows (not recommended; a key that is already locked keeps being used) | none |
 | `GOOGLE_CLIENT_ID` · `GOOGLE_CLIENT_SECRET` | OAuth client for Google sign-in (can also be set on the page) | none |
+| `SMTP_HOST` · `SMTP_PORT` · `SMTP_SECURITY` | Mail server for password reset emails (can also be set on the page). `SMTP_SECURITY` is `ssl` or `starttls` | none · 465 (`ssl`) or 587 (`starttls`) · `ssl` |
+| `SMTP_USER` · `SMTP_PASSWORD` · `SMTP_FROM` | Mail server sign-in and sender address | none · none · `SMTP_USER` |
 | `OLLIM_AI_PROVIDER` | In-app AI provider, `claude` or `grok` (fixes it; otherwise picked on the page) | none |
 | `ANTHROPIC_API_KEY` | Claude API key | none |
 | `OLLIM_AI_MODEL` | Claude model | `claude-opus-5-5` |
@@ -370,6 +388,22 @@ claude mcp add --transport http ollim http://localhost:4400/mcp --header "Author
 - 승인 코드 흐름에 PKCE, 브라우저 쿠키에 묶은 state, nonce를 씁니다. 보안 비밀번호는 암호화해 저장하고 화면에 다시 보여 주지 않습니다.
 - Google 계정으로 만든 관리자는 비밀번호가 없습니다. 내 계정에서 비밀번호를 만들어 두면 Google 쪽에 문제가 생겨도 로그인할 수 있습니다.
 
+### 메일로 비밀번호 초기화
+
+비밀번호를 잊으면 가입한 이메일로 임시 비밀번호를 받을 수 있습니다. 먼저 **설정 > 내 계정 > 메일 보내기**에서 메일을 보낼 서버를 정해야 합니다. 그래야 로그인 화면에 **비밀번호를 잊으셨나요?**가 나타납니다.
+
+1. **Gmail**이나 **네이버**를 누르면 서버가 채워집니다. 다른 메일 서비스는 SMTP 서버·포트·보안 방식(SSL/TLS는 보통 465, STARTTLS는 보통 587)을 직접 넣습니다.
+2. 사용자 이름(보통 메일 주소 전체)과 비밀번호를 넣습니다. 대부분 앱 비밀번호가 필요합니다. Gmail은 2단계 인증을 켠 뒤 [앱 비밀번호](https://myaccount.google.com/apppasswords)에서 만듭니다. 네이버는 네이버 메일 환경설정(POP3/IMAP)에서 SMTP를 쓸 수 있게 켭니다.
+3. **시험 메일 보내기**를 누릅니다. 시험 메일은 내 올림 계정 이메일로만 갑니다.
+
+환경 변수 `SMTP_HOST`·`SMTP_PORT`·`SMTP_SECURITY`·`SMTP_USER`·`SMTP_PASSWORD`·`SMTP_FROM`으로 줘도 됩니다(예: `.env`). 그러면 화면 설정보다 이것이 이깁니다.
+
+- 임시 비밀번호는 30분 안에 한 번만 쓸 수 있습니다. DB에는 해시만 둡니다.
+- 임시 비밀번호로 로그인하기 전까지 지금 비밀번호도 그대로 됩니다. 남이 대신 요청해도 주인이 잠기지 않습니다.
+- 임시 비밀번호로 로그인하면 다른 일을 하기 전에 새 비밀번호부터 정합니다. 정하면 다른 기기의 로그인은 끝납니다.
+- 가입한 이메일인지와 상관없이 같은 답을 주고 메일은 답한 뒤에 보내므로, 누가 가입했는지 알아낼 수 없습니다. 이메일 하나로는 한 시간에 3번, 모두 합쳐 한 시간에 20번까지 요청할 수 있습니다.
+- SMTP 비밀번호는 다른 비밀값처럼 암호화해 저장하고 화면에 다시 보여 주지 않습니다. 체험 모드에서는 메일을 보내지 않습니다.
+
 ### Bluesky 로그인 (OAuth)
 
 올림에 비밀번호를 주지 않고 Bluesky 계정을 연결할 수 있습니다. **계정 연결 > Bluesky**에서 **Bluesky 로그인**을 고르고, Bluesky 화면에서 로그인해 허락하면 됩니다.
@@ -400,7 +434,7 @@ claude mcp add --transport http ollim http://localhost:4400/mcp --header "Author
 
 ### 보안
 
-- 비밀번호는 scrypt 해시, Bluesky 로그인 토큰·소셜 계정 앱 비밀번호·AI API 키(Claude, xAI)·Google 클라이언트 보안 비밀번호는 AES-256-GCM으로 암호화, API 키와 세션은 해시만 저장합니다.
+- 비밀번호는 scrypt 해시, Bluesky 로그인 토큰·소셜 계정 앱 비밀번호·AI API 키(Claude, xAI)·Google 클라이언트 보안 비밀번호·SMTP 비밀번호는 AES-256-GCM으로 암호화, API 키·세션·임시 비밀번호는 해시만 저장합니다.
 - Windows에서는 암호를 푸는 열쇠 자체를 Windows 계정으로 잠가 둡니다(DPAPI, `data/secret.key.dpapi`). 데이터 폴더를 통째로 가져가도 다른 PC나 다른 Windows 계정에서는 열 수 없습니다. 예전의 평문 `data/secret.key`는 다음에 켤 때 잠그고 지웁니다. 다른 운영체제에서는 `data/secret.key`(권한 600)에 둡니다.
 - 그래서 데이터 폴더 백업은 같은 PC의 같은 Windows 계정에서만 그대로 되살아납니다. 다른 곳에서는 소셜 계정을 다시 연결하고 API 키를 다시 넣어야 합니다. 여러 PC를 오가야 하면 비밀값을 넣기 전에 `OLLIM_SECRET`을 정해 두세요.
 - 상태를 바꾸는 요청은 화면만 붙이는 헤더가 있어야 하고(다른 사이트의 위조 요청 차단), 보안 헤더(CSP)를 겁니다. 로그인은 실패 10번이면 15분 막힙니다.
@@ -442,6 +476,8 @@ data/             app.db, demo.db, media/, secret.key.dpapi 또는 secret.key (g
 | `OLLIM_SECRET` | 비밀값 암호화 열쇠를 만드는 문구(없으면 Windows는 `data/secret.key.dpapi`, 그 밖에는 `data/secret.key`의 무작위 열쇠) | 없음 |
 | `OLLIM_KEY_STORE` | `file`이면 Windows에서도 새 열쇠를 평문 `data/secret.key`에 둠(권장하지 않음, 이미 잠근 열쇠는 계속 씀) | 없음 |
 | `GOOGLE_CLIENT_ID` · `GOOGLE_CLIENT_SECRET` | Google 로그인 OAuth 클라이언트(화면에서 넣어도 됨) | 없음 |
+| `SMTP_HOST` · `SMTP_PORT` · `SMTP_SECURITY` | 비밀번호 초기화 메일을 보낼 서버(화면에서 넣어도 됨). `SMTP_SECURITY`는 `ssl` 또는 `starttls` | 없음 · 465(`ssl`) 또는 587(`starttls`) · `ssl` |
+| `SMTP_USER` · `SMTP_PASSWORD` · `SMTP_FROM` | 메일 서버 로그인과 보내는 사람 주소 | 없음 · 없음 · `SMTP_USER` |
 | `OLLIM_AI_PROVIDER` | 앱 안의 AI, `claude` 또는 `grok`(정하면 고정, 없으면 화면에서 고름) | 없음 |
 | `ANTHROPIC_API_KEY` | Claude API 키 | 없음 |
 | `OLLIM_AI_MODEL` | Claude 모델 | `claude-opus-5-5` |

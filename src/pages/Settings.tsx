@@ -6,6 +6,7 @@ import { offsetLabel } from '../../server/time.ts'
 import type { Brand, BrandInput, GoogleStatus } from '../../server/types.ts'
 import { GoogleButton, GoogleConfigForm, GoogleMark, useGoogleResult } from '../google.tsx'
 import { useAction, useApi, useBrand } from '../lib.ts'
+import { MailCard } from '../mail.tsx'
 import { CopyButton, Field, Modal, PageHead, Tabs, confirmDialog } from '../ui.tsx'
 import './Settings.css'
 
@@ -329,6 +330,7 @@ function AccountTab() {
     <div className="st-layout">
       <div className="st-stack">
         <GoogleCard />
+        <MailCard />
         <form className="card" onSubmit={submit}>
           <div className="card-head">
             <div>

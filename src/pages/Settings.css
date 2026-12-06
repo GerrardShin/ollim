@@ -96,6 +96,61 @@
   font-size: 13px;
 }
 
+/* 메일 보내기(SMTP) 설정 */
+.mail-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+/* 폼이 gap으로 간격을 주므로 필드끼리 붙는 위쪽 여백은 뺀다(포트·보안 방식 줄도 높이를 맞춘다). */
+.mail-form .field + .field {
+  margin-top: 0;
+}
+
+.mail-presets {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.mail-presets .btn[aria-pressed='true'] {
+  border-color: var(--accent);
+  color: var(--accent-text);
+}
+
+.mail-guide {
+  display: block;
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.mail-guide a {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.mail-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
+  gap: 12px;
+}
+
+.mail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
 @media (max-width: 1000px) {
   .st-layout {
     grid-template-columns: minmax(0, 1fr);

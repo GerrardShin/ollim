@@ -28,8 +28,10 @@ import {
 import type { GooglePurpose } from './google.ts'
 import { inboxBrandId, listInbox, markInbox, replyInbox } from './inbox.ts'
 import { followLink, getLinkPage, linkPageId, renderPublicPage, saveLinkPage } from './linkpage.ts'
+import { mailStatus, removeMailConfig, saveMailConfig, sendTestMail } from './mailer.ts'
 import { handleMcpHttp } from './mcp.ts'
 import { MAX_UPLOAD, MEDIA_FILE, mimeOfFile, saveUpload } from './media.ts'
+import { RESET_MINUTES, consumeTempPassword, passwordResetEnabled, requestPasswordReset } from './password-reset.ts'
 import { NETWORK_IDS, POST_KINDS, isNetwork } from './networks.ts'
 import type { PostKind } from './networks.ts'
 import {
@@ -51,6 +53,11 @@ const Schemas = {
   setup: z.object({ name: z.string().trim().min(1).max(40), email: z.email().max(120), password: z.string().min(8).max(200) }),
   login: z.object({ email: z.string().trim().max(120), password: z.string().max(200) }),
   password: z.object({ current: z.string().max(200), next: z.string().min(8).max(200) }),
+  passwordReset: z.object({ email: z.string().trim().max(120) }),
+  mail: z.object({
+    host: z.string().trim().min(1).max(253), port: z.number().int().min(1).max(65535), security: z.enum(['ssl', 'starttls']),
+    user: z.string().trim().max(200), password: z.string().max(300).optional(), from: z.string().trim().max(200).optional(),
+  }),
   brand: z.object({
     name: z.string().max(40), color: z.string().max(7), timezone: z.string().max(60), description: z.string().max(500), voice: z.string().max(2000),
   }).partial(),
@@ -199,8 +206,8 @@ export function createApp(ctx: Ctx, options: { secureCookie: boolean }) {
   })
 
   const hasUsers = () => !!ctx.db.get('SELECT 1 FROM users LIMIT 1')
-  const startSession = (c: Context, userId: number) => {
-    setCookie(c, SESSION_COOKIE, createSession(ctx.db, userId), {
+  const startSession = (c: Context, userId: number, mustChange = false) => {
+    setCookie(c, SESSION_COOKIE, createSession(ctx.db, userId, mustChange), {
       httpOnly: true, sameSite: 'Lax', secure: options.secureCookie, path: '/', maxAge: SESSION_DAYS * 86_400,
     })
   }
@@ -213,6 +220,7 @@ export function createApp(ctx: Ctx, options: { secureCookie: boolean }) {
     google: { enabled: googleStatus(ctx).enabled, redirect_uri: googleRedirectUri(ctx) },
     ai: aiStatus(ctx),
     bluesky_oauth: blueskyOAuthStatus(ctx),
+    password_reset: { enabled: passwordResetEnabled(ctx), minutes: RESET_MINUTES },
     key_store: ctx.secrets.store,
     version: ctx.version,
   }))
@@ -233,13 +241,24 @@ export function createApp(ctx: Ctx, options: { secureCookie: boolean }) {
     const body = await readBody(c, Schemas.login)
     const key = `login:${body.email.toLowerCase()}`
     checkLoginAllowed(ctx.db, key)
-    const user = ctx.db.get<{ id: number; pw_hash: string }>('SELECT id, pw_hash FROM users WHERE email = ?', body.email)
-    if (!user || !(await verifyPassword(body.password, user.pw_hash))) {
+    const user = ctx.db.get<{ id: number; name: string; pw_hash: string }>('SELECT id, name, pw_hash FROM users WHERE email = ?', body.email)
+    const byPassword = Boolean(user) && (await verifyPassword(body.password, user!.pw_hash))
+    // 지금 비밀번호가 아니면 메일로 보낸 임시 비밀번호인지 본다(맞으면 그 자리에서 지워 한 번만 쓰게 한다).
+    const byTemp = !byPassword && Boolean(user) && (await consumeTempPassword(ctx, user!.id, body.password))
+    if (!user || (!byPassword && !byTemp)) {
       recordLoginFailure(ctx.db, key)
       throw new AppError(401, '이메일이나 비밀번호가 맞지 않습니다.')
     }
     clearLoginFailures(ctx.db, key)
-    startSession(c, user.id)
+    startSession(c, user.id, byTemp)
+    if (byTemp) logActivity(ctx, user.name, '임시 비밀번호로 로그인', '새 비밀번호를 정해야 함')
+    return c.json({ ok: true, must_change_password: byTemp })
+  })
+
+  // 비밀번호를 잊었을 때. 가입 여부와 상관없이 같은 답을 바로 돌려주고, 메일은 그 뒤에 따로 보낸다.
+  api.post('/password-reset', async (c) => {
+    const body = await readBody(c, Schemas.passwordReset)
+    void requestPasswordReset(ctx, body.email, { ip: c.req.header('cf-connecting-ip') })
     return c.json({ ok: true })
   })
 
@@ -325,6 +344,10 @@ export function createApp(ctx: Ctx, options: { secureCookie: boolean }) {
   api.use('*', async (c, next) => {
     const user = sessionUser(ctx.db, getCookie(c, SESSION_COOKIE))
     if (!user) throw new AppError(401, '로그인이 필요합니다.')
+    // 임시 비밀번호로 들어온 세션은 새 비밀번호를 정하는 일만 할 수 있다.
+    if (user.must_change_password && !(c.req.method === 'POST' && c.req.path.endsWith('/me/password'))) {
+      throw new AppError(403, '임시 비밀번호로 로그인했습니다. 먼저 새 비밀번호를 정해 주세요.')
+    }
     c.set('user', user)
     await next()
   })
@@ -338,12 +361,18 @@ export function createApp(ctx: Ctx, options: { secureCookie: boolean }) {
     const me = c.get('user')
     const row = ctx.db.get<{ pw_hash: string }>('SELECT pw_hash FROM users WHERE id = ?', me.id)
     if (!row) throw new AppError(401, '로그인이 필요합니다.')
-    // Google로만 만든 계정(비밀번호 없음)은 지금 비밀번호 없이 새로 만든다.
-    if (row.pw_hash && !(await verifyPassword(body.current, row.pw_hash))) throw new AppError(400, '지금 비밀번호가 맞지 않습니다.')
-    ctx.db.run('UPDATE users SET pw_hash = ? WHERE id = ?', await hashPassword(body.next), me.id)
-    // 다른 기기의 로그인은 끊고 지금 기기만 새로 로그인한다.
-    ctx.db.run('DELETE FROM sessions WHERE user_id = ?', me.id)
+    // Google로만 만든 계정(비밀번호 없음)과 임시 비밀번호로 들어온 세션은 지금 비밀번호 없이 새로 정한다.
+    const needsCurrent = Boolean(row.pw_hash) && !me.must_change_password
+    if (needsCurrent && !(await verifyPassword(body.current, row.pw_hash))) throw new AppError(400, '지금 비밀번호가 맞지 않습니다.')
+    const hash = await hashPassword(body.next)
+    // 다른 기기의 로그인과 아직 쓰지 않은 임시 비밀번호는 지우고, 지금 기기만 새로 로그인한다.
+    ctx.db.tx(() => {
+      ctx.db.run('UPDATE users SET pw_hash = ? WHERE id = ?', hash, me.id)
+      ctx.db.run('DELETE FROM sessions WHERE user_id = ?', me.id)
+      ctx.db.run('DELETE FROM password_resets WHERE user_id = ?', me.id)
+    })
     startSession(c, me.id)
+    if (me.must_change_password) logActivity(ctx, me.name, '새 비밀번호 정하기', '임시 비밀번호로 로그인한 뒤')
     return c.json({ ok: true })
   })
 
@@ -525,6 +554,17 @@ export function createApp(ctx: Ctx, options: { secureCookie: boolean }) {
   api.delete('/google', (c) => c.json(removeGoogleConfig(ctx, actor(c))))
   api.delete('/me/google', (c) => {
     unlinkGoogle(ctx, c.get('user'))
+    return c.json({ ok: true })
+  })
+
+  // 메일 보내기(SMTP) 설정. 비밀번호를 잊었을 때 임시 비밀번호를 보내는 데 쓴다.
+  api.get('/mail', (c) => c.json(mailStatus(ctx)))
+  api.put('/mail', async (c) => c.json(saveMailConfig(ctx, await readBody(c, Schemas.mail), actor(c))))
+  api.delete('/mail', (c) => c.json(removeMailConfig(ctx, actor(c))))
+  // 시험 메일은 로그인한 사람 자신의 주소로만 보낸다(올림을 남에게 메일 보내는 데 쓰지 못하게).
+  api.post('/mail/test', async (c) => {
+    const me = c.get('user')
+    await sendTestMail(ctx, me.email, me.name)
     return c.json({ ok: true })
   })
 

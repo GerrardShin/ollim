@@ -13,7 +13,7 @@ import type { Theme } from './theme.ts'
 import { ConfirmHost, Empty, Pending, Toasts } from './ui.tsx'
 import { AiPage } from './pages/Ai.tsx'
 import { AnalyticsPage } from './pages/Analytics.tsx'
-import { FirstBrand, Login, Setup } from './pages/Auth.tsx'
+import { ChangePassword, FirstBrand, Login, Setup } from './pages/Auth.tsx'
 import { CompetitorsPage } from './pages/Competitors.tsx'
 import { ConnectionsPage } from './pages/Connections.tsx'
 import { DashboardPage } from './pages/Dashboard.tsx'
@@ -35,6 +35,8 @@ export function App() {
         <Setup state={state} />
       ) : !state.user ? (
         <Login state={state} />
+      ) : state.user.must_change_password ? (
+        <ChangePassword state={state} />
       ) : (
         <Shell key={state.user.id} state={state} />
       )}

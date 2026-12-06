@@ -23,7 +23,17 @@ CREATE TABLE IF NOT EXISTS users (
 CREATE TABLE IF NOT EXISTS sessions (
   token_hash TEXT PRIMARY KEY,
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  expires_at INTEGER NOT NULL
+  expires_at INTEGER NOT NULL,
+  -- 임시 비밀번호로 로그인한 세션이면 1. 새 비밀번호를 정하기 전까지 다른 기능을 막는다.
+  must_change INTEGER NOT NULL DEFAULT 0
+);
+
+-- 비밀번호를 잊었을 때 메일로 보낸 임시 비밀번호(사용자마다 하나, 해시만, 한 번 쓰면 지움)
+CREATE TABLE IF NOT EXISTS password_resets (
+  user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  code_hash TEXT NOT NULL,
+  expires_at INTEGER NOT NULL,
+  created_at INTEGER NOT NULL
 );
 
 -- 비밀번호를 계속 틀리는 시도를 막는다
@@ -305,6 +315,16 @@ export class Db {
     }
     this.raw.exec('CREATE UNIQUE INDEX IF NOT EXISTS users_google_sub ON users (google_sub) WHERE google_sub IS NOT NULL')
     this.widenChecks()
+
+    // 임시 비밀번호로 로그인한 세션 표시
+    const sessionColumns = new Set((this.raw.prepare("SELECT name FROM pragma_table_info('sessions')").all() as { name: string }[]).map((c) => c.name))
+    if (!sessionColumns.has('must_change')) {
+      try {
+        this.raw.exec('ALTER TABLE sessions ADD COLUMN must_change INTEGER NOT NULL DEFAULT 0')
+      } catch (error) {
+        if (!String(error).includes('duplicate column')) throw error
+      }
+    }
 
     // 실제 계정의 로그인 방식(Bluesky 로그인 등)과 유지 기한
     const accountColumns = new Set((this.raw.prepare("SELECT name FROM pragma_table_info('accounts')").all() as { name: string }[]).map((c) => c.name))

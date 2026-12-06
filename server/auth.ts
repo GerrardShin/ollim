@@ -32,23 +32,31 @@ export async function verifyPassword(password: string, stored: string): Promise<
 
 const sha256 = (value: string) => createHash('sha256').update(value).digest('hex')
 
-/** DB에는 토큰의 해시만 저장한다. DB 파일이 새어 나가도 로그인 상태를 훔칠 수 없다. */
-export function createSession(db: Db, userId: number): string {
+/**
+ * DB에는 토큰의 해시만 저장한다. DB 파일이 새어 나가도 로그인 상태를 훔칠 수 없다.
+ * mustChange면 임시 비밀번호로 들어온 세션이라, 새 비밀번호를 정하기 전까지 다른 기능을 쓸 수 없다.
+ */
+export function createSession(db: Db, userId: number, mustChange = false): string {
   const token = randomBytes(32).toString('base64url')
   db.run('DELETE FROM sessions WHERE expires_at < ?', Date.now())
-  db.run('INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)', sha256(token), userId, Date.now() + SESSION_DAYS * DAY)
+  db.run(
+    'INSERT INTO sessions (token_hash, user_id, expires_at, must_change) VALUES (?, ?, ?, ?)',
+    sha256(token), userId, Date.now() + SESSION_DAYS * DAY, mustChange ? 1 : 0,
+  )
   return token
 }
 
 export function sessionUser(db: Db, token: string | undefined): Me | null {
   if (!token) return null
-  const row = db.get<Omit<Me, 'has_password'> & { has_password: number }>(
-    `SELECT u.id, u.name, u.email, u.pw_hash != '' AS has_password, u.google_email
+  const row = db.get<Omit<Me, 'has_password' | 'must_change_password'> & { has_password: number; must_change: number }>(
+    `SELECT u.id, u.name, u.email, u.pw_hash != '' AS has_password, u.google_email, s.must_change
      FROM sessions s JOIN users u ON u.id = s.user_id
      WHERE s.token_hash = ? AND s.expires_at > ?`,
     sha256(token), Date.now(),
   )
-  return row ? { ...row, has_password: row.has_password === 1 } : null
+  if (!row) return null
+  const { must_change, ...me } = row
+  return { ...me, has_password: row.has_password === 1, must_change_password: must_change === 1 }
 }
 
 export function endSession(db: Db, token: string | undefined) {
