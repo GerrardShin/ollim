@@ -179,10 +179,11 @@ function linkEvents(ctx: Ctx, pageId: number, itemIds: number[], timeZone: strin
 export async function seedDemo(ctx: Ctx) {
   if (ctx.db.get('SELECT 1 FROM users LIMIT 1')) return
   const started = Date.now()
-  ctx.db.run(
-    'INSERT INTO users (email, name, pw_hash, created_at) VALUES (?, ?, ?, ?)',
+  const userId = ctx.db.run(
+    "INSERT INTO users (email, name, pw_hash, created_at, role) VALUES (?, ?, ?, ?, 'admin')",
     DEMO_LOGIN.email, ACTOR, await hashPassword(DEMO_LOGIN.password), started,
-  )
+  ).lastId
+  const owner = { id: userId, name: ACTOR, role: 'admin' as const }
 
   // 브랜드 1: 동네 카페
   const cafe = createBrand(ctx, {
@@ -191,7 +192,7 @@ export async function seedDemo(ctx: Ctx) {
     timezone: 'Asia/Seoul',
     description: '망원동의 작은 로스터리 카페. 직접 볶은 원두와 매일 아침 굽는 디저트.',
     voice: '따뜻하고 다정한 존댓말(~해요). 이모지는 한두 개만. 다른 카페를 깎아내리지 않는다. "최고", "1등" 같은 과장 표현은 쓰지 않는다.',
-  }, ACTOR)
+  }, owner)
   const cafeAccounts = {
     instagram: addDemoAccount(ctx, cafe.id, 'instagram', 'morak.cafe', '카페 모락', 12840),
     threads: addDemoAccount(ctx, cafe.id, 'threads', 'morak.cafe', '카페 모락', 3120),
@@ -208,7 +209,7 @@ export async function seedDemo(ctx: Ctx) {
     timezone: 'Asia/Seoul',
     description: '브랜딩과 UX 디자인을 하는 아홉 명의 디자인 스튜디오.',
     voice: '전문적이지만 딱딱하지 않게. 디자인 용어는 쉬운 말로 풀어 쓴다. 이모지는 쓰지 않는다.',
-  }, ACTOR)
+  }, owner)
   const studioAccounts = {
     linkedin: addDemoAccount(ctx, studio.id, 'linkedin', 'studio-nine', 'Studio Nine', 4610),
     instagram: addDemoAccount(ctx, studio.id, 'instagram', 'studionine.design', '스튜디오 나인', 21300),

@@ -4,6 +4,7 @@
 // 예약 게시는 웹 서버의 스케줄러가 실행하므로, 예약한 글이 제때 올라가려면 웹 서버가 켜져 있어야 한다.
 
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
+import { ownerViewer } from './auth.ts'
 import { loadLocalEnv, openContext } from './context.ts'
 import { createMcpServer } from './mcp.ts'
 
@@ -18,7 +19,13 @@ const readOnly = process.argv.includes('--read-only')
 // 웹 서버와 같은 설정(.env의 PUBLIC_URL 등)을 쓴다. 다르면 Bluesky 로그인이 웹 서버와 어긋난다.
 loadLocalEnv(demo)
 const ctx = await openContext({ demo })
-const server = createMcpServer(ctx, { actor: 'MCP · 이 PC(stdio)', scope: readOnly ? 'read' : 'write' })
+// stdio는 이 PC에서만 띄울 수 있어 이 PC를 운영하는 관리자(가장 먼저 만든 관리자)로 동작한다.
+const owner = ownerViewer(ctx.db)
+if (!owner) {
+  console.error('올림 관리자 계정이 아직 없습니다. 웹 화면에서 첫 관리자를 만든 뒤 다시 연결해 주세요.')
+  process.exit(1)
+}
+const server = createMcpServer(ctx, { actor: 'MCP · 이 PC(stdio)', scope: readOnly ? 'read' : 'write', viewer: owner })
 await server.connect(new StdioServerTransport())
 console.error(`올림 MCP(stdio) 준비됨${demo ? ' · 체험 데이터' : ''}${readOnly ? ' · 읽기 전용' : ''}`)
 

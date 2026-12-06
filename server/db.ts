@@ -17,7 +17,34 @@ CREATE TABLE IF NOT EXISTS users (
   created_at INTEGER NOT NULL,
   -- 묶은 Google 계정의 고유 번호(sub)와 그 계정 이메일
   google_sub TEXT,
-  google_email TEXT
+  google_email TEXT,
+  -- admin: 올림 전체 설정(Google 로그인·메일·가입)과 사용자 관리를 맡는다. member: 가입한 일반 사용자
+  -- 어느 쪽이든 자기 브랜드와 그 데이터만 본다. 관리자도 다른 사용자의 브랜드는 볼 수 없다.
+  role TEXT NOT NULL DEFAULT 'member' CHECK (role IN ('admin','member')),
+  -- 관리자가 이용을 멈춘 때. 멈춘 계정은 로그인·API 키·예약 게시가 모두 막힌다
+  disabled_at INTEGER,
+  -- 가입할 때 동의한 개인정보처리방침 판과 그때(만 14세 이상 확인도 함께 받는다)
+  privacy_version TEXT,
+  privacy_agreed_at INTEGER,
+  last_login_at INTEGER
+);
+
+-- 사용자마다 따로 두는 설정(AI 제공자·모델, 암호화한 AI API 키 등)
+CREATE TABLE IF NOT EXISTS user_settings (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  key TEXT NOT NULL,
+  value TEXT NOT NULL,
+  PRIMARY KEY (user_id, key)
+) WITHOUT ROWID;
+
+-- Google로 처음 들어온 사람이 동의 화면에서 가입을 마치기 전까지 잠깐 두는 정보(토큰은 해시만, 30분)
+CREATE TABLE IF NOT EXISTS pending_signups (
+  token_hash TEXT PRIMARY KEY,
+  google_sub TEXT NOT NULL,
+  email TEXT NOT NULL,
+  name TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS sessions (
@@ -46,7 +73,9 @@ CREATE TABLE IF NOT EXISTS brands (
   timezone TEXT NOT NULL,
   description TEXT NOT NULL DEFAULT '',
   voice TEXT NOT NULL DEFAULT '',
-  created_at INTEGER NOT NULL
+  created_at INTEGER NOT NULL,
+  -- 브랜드 주인. 브랜드와 그 아래 계정·게시물·지표·인박스·리포트는 주인만 본다. 사용자를 지우면 함께 지운다
+  owner_id INTEGER REFERENCES users(id) ON DELETE CASCADE
 );
 
 CREATE TABLE IF NOT EXISTS accounts (
@@ -250,7 +279,9 @@ CREATE TABLE IF NOT EXISTS api_keys (
   scope TEXT NOT NULL CHECK (scope IN ('read','write')),
   created_at INTEGER NOT NULL,
   last_used_at INTEGER,
-  revoked_at INTEGER
+  revoked_at INTEGER,
+  -- 키를 만든 사용자. MCP로 부르면 이 사용자의 브랜드만 다룬다
+  user_id INTEGER REFERENCES users(id) ON DELETE CASCADE
 );
 
 CREATE TABLE IF NOT EXISTS activity (
@@ -259,7 +290,9 @@ CREATE TABLE IF NOT EXISTS activity (
   actor TEXT NOT NULL,
   action TEXT NOT NULL,
   detail TEXT NOT NULL DEFAULT '',
-  brand_id INTEGER
+  brand_id INTEGER,
+  -- 그 일을 한 사용자(일정 작업이 한 일은 비어 있다). 활동 기록은 내 브랜드의 일과 내가 한 일만 보인다
+  user_id INTEGER
 );
 CREATE INDEX IF NOT EXISTS activity_at ON activity(at);
 
@@ -269,7 +302,9 @@ CREATE TABLE IF NOT EXISTS media (
   name TEXT NOT NULL,
   mime TEXT NOT NULL,
   size INTEGER NOT NULL,
-  created_at INTEGER NOT NULL
+  created_at INTEGER NOT NULL,
+  -- 올린 사용자(저장 용량 계산과 탈퇴할 때 파일 지우기에 쓴다)
+  user_id INTEGER
 );
 
 -- Bluesky 로그인(OAuth). 인가 중인 요청(한 시간 뒤 버림)과 Bluesky 계정(DID)별 로그인. 값은 모두 암호화해 둔다.
@@ -317,24 +352,77 @@ export class Db {
     this.widenChecks()
 
     // 임시 비밀번호로 로그인한 세션 표시
-    const sessionColumns = new Set((this.raw.prepare("SELECT name FROM pragma_table_info('sessions')").all() as { name: string }[]).map((c) => c.name))
-    if (!sessionColumns.has('must_change')) {
+    this.addColumns('sessions', [['must_change', 'INTEGER NOT NULL DEFAULT 0']])
+
+    // 실제 계정의 로그인 방식(Bluesky 로그인 등)과 유지 기한
+    this.addColumns('accounts', [['auth', "TEXT NOT NULL DEFAULT ''"], ['auth_expires_at', 'INTEGER']])
+    this.migrateTenancy()
+  }
+
+  /** 없는 열만 더한다. 웹 서버와 MCP(stdio)가 동시에 열면 다른 쪽이 먼저 더했을 수 있다. */
+  private addColumns(table: string, columns: [string, string][]) {
+    const existing = new Set((this.raw.prepare(`SELECT name FROM pragma_table_info('${table}')`).all() as { name: string }[]).map((c) => c.name))
+    for (const [column, type] of columns) {
+      if (existing.has(column)) continue
       try {
-        this.raw.exec('ALTER TABLE sessions ADD COLUMN must_change INTEGER NOT NULL DEFAULT 0')
+        this.raw.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`)
       } catch (error) {
         if (!String(error).includes('duplicate column')) throw error
       }
     }
+  }
 
-    // 실제 계정의 로그인 방식(Bluesky 로그인 등)과 유지 기한
-    const accountColumns = new Set((this.raw.prepare("SELECT name FROM pragma_table_info('accounts')").all() as { name: string }[]).map((c) => c.name))
-    for (const [column, type] of [['auth', "TEXT NOT NULL DEFAULT ''"], ['auth_expires_at', 'INTEGER']]) {
-      if (accountColumns.has(column)) continue
-      try {
-        this.raw.exec(`ALTER TABLE accounts ADD COLUMN ${column} ${type}`)
-      } catch (error) {
-        if (!String(error).includes('duplicate column')) throw error
+  /**
+   * 여러 사용자가 각자 쓰게 바꾸면서(0.7.0) 생긴 열과, 한 번만 하는 데이터 이전.
+   * - 이전 전에 있던 사용자는 모두 관리자다(예전에는 첫 관리자만 만들 수 있었다).
+   * - 이전 전에 있던 브랜드·API 키·미디어·활동 기록은 가장 먼저 만든 사용자의 것으로 한다.
+   * - 올림 전체에 하나였던 AI 설정(제공자·모델·암호화한 키)은 그 사용자의 설정으로 옮긴다.
+   * 이전을 마치면 settings에 표시를 남겨 다시 하지 않는다. 한 트랜잭션이라 중간에 멈추면 통째로 되돌아간다.
+   */
+  private migrateTenancy() {
+    this.addColumns('users', [
+      ['role', "TEXT NOT NULL DEFAULT 'member' CHECK (role IN ('admin','member'))"],
+      ['disabled_at', 'INTEGER'],
+      ['privacy_version', 'TEXT'],
+      ['privacy_agreed_at', 'INTEGER'],
+      ['last_login_at', 'INTEGER'],
+    ])
+    this.addColumns('brands', [['owner_id', 'INTEGER REFERENCES users(id) ON DELETE CASCADE']])
+    this.addColumns('api_keys', [['user_id', 'INTEGER REFERENCES users(id) ON DELETE CASCADE']])
+    this.addColumns('activity', [['user_id', 'INTEGER']])
+    this.addColumns('media', [['user_id', 'INTEGER']])
+    this.raw.exec(`
+      CREATE INDEX IF NOT EXISTS brands_owner ON brands(owner_id);
+      CREATE INDEX IF NOT EXISTS api_keys_user ON api_keys(user_id);
+      CREATE INDEX IF NOT EXISTS activity_user ON activity(user_id);
+      CREATE INDEX IF NOT EXISTS media_user ON media(user_id);
+    `)
+    const MARK = 'migrated_tenancy'
+    if (this.setting(MARK)) return
+    this.beginImmediateWithRetry()
+    try {
+      // 잠근 뒤 다시 본다(다른 프로세스가 먼저 끝냈을 수 있다).
+      if (!this.setting(MARK)) {
+        this.raw.exec("UPDATE users SET role = 'admin'")
+        const first = this.value<number>('SELECT MIN(id) FROM users')
+        if (first) {
+          this.run('UPDATE brands SET owner_id = ? WHERE owner_id IS NULL', first)
+          this.run('UPDATE api_keys SET user_id = ? WHERE user_id IS NULL', first)
+          this.run('UPDATE media SET user_id = ? WHERE user_id IS NULL', first)
+          this.run('UPDATE activity SET user_id = ? WHERE user_id IS NULL', first)
+          for (const key of ['ai_provider', 'ai_model_claude', 'ai_model_grok', 'anthropic_api_key', 'xai_api_key']) {
+            const value = this.setting(key)
+            if (value === undefined) continue
+            this.run('INSERT OR IGNORE INTO user_settings (user_id, key, value) VALUES (?, ?, ?)', first, key, value)
+            this.run('DELETE FROM settings WHERE key = ?', key)
+          }
+        }
+        this.run('INSERT INTO settings (key, value) VALUES (?, ?)', MARK, String(Date.now()))
       }
+      this.raw.exec('COMMIT')
+    } catch (error) {
+      this.raw.exec('ROLLBACK')
+      throw error
     }
   }
 
@@ -475,6 +563,21 @@ export class Db {
   setSetting(key: string, value: string | null) {
     if (value === null) this.run('DELETE FROM settings WHERE key = ?', key)
     else this.run('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', key, value)
+  }
+
+  /** 사용자마다 따로 두는 설정 */
+  userSetting(userId: number, key: string): string | undefined {
+    return this.value<string>('SELECT value FROM user_settings WHERE user_id = ? AND key = ?', userId, key)
+  }
+
+  setUserSetting(userId: number, key: string, value: string | null) {
+    if (value === null) this.run('DELETE FROM user_settings WHERE user_id = ? AND key = ?', userId, key)
+    else {
+      this.run(
+        'INSERT INTO user_settings (user_id, key, value) VALUES (?, ?, ?) ON CONFLICT(user_id, key) DO UPDATE SET value = excluded.value',
+        userId, key, value,
+      )
+    }
   }
 
   close() {

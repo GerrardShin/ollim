@@ -1,8 +1,9 @@
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
 import type { Db } from './db.ts'
 import { AppError } from './domain.ts'
-import type { ApiKeyRow, Me } from './types.ts'
+import type { ApiKeyRow, Me, UserRole } from './types.ts'
 import { DAY, MINUTE } from './time.ts'
+import type { Viewer } from './viewer.ts'
 
 export const SESSION_COOKIE = 'ollim_session'
 export const SESSION_DAYS = 14
@@ -11,6 +12,8 @@ export const SESSION_DAYS = 14
 export interface Caller {
   actor: string
   scope: 'read' | 'write'
+  /** 이 사용자의 브랜드만 다룬다(API 키를 만든 사용자, stdio는 이 PC의 관리자) */
+  viewer: Viewer
 }
 
 function derive(password: string, salt: Buffer): Promise<Buffer> {
@@ -46,17 +49,30 @@ export function createSession(db: Db, userId: number, mustChange = false): strin
   return token
 }
 
+/** 로그인 쿠키의 사용자. 관리자가 이용을 멈춘 계정이면 null(로그인하지 않은 것으로 본다) */
 export function sessionUser(db: Db, token: string | undefined): Me | null {
   if (!token) return null
   const row = db.get<Omit<Me, 'has_password' | 'must_change_password'> & { has_password: number; must_change: number }>(
-    `SELECT u.id, u.name, u.email, u.pw_hash != '' AS has_password, u.google_email, s.must_change
+    `SELECT u.id, u.name, u.email, u.role, u.pw_hash != '' AS has_password, u.google_email, s.must_change
      FROM sessions s JOIN users u ON u.id = s.user_id
-     WHERE s.token_hash = ? AND s.expires_at > ?`,
+     WHERE s.token_hash = ? AND s.expires_at > ? AND u.disabled_at IS NULL`,
     sha256(token), Date.now(),
   )
   if (!row) return null
   const { must_change, ...me } = row
   return { ...me, has_password: row.has_password === 1, must_change_password: must_change === 1 }
+}
+
+/** 로그인 시각을 남긴다(관리자의 사용자 목록에 보인다) */
+export function touchLogin(db: Db, userId: number) {
+  db.run('UPDATE users SET last_login_at = ? WHERE id = ?', Date.now(), userId)
+}
+
+/** 이용을 멈춘 계정이면 로그인하지 못하게 한다. */
+export function assertActive(db: Db, userId: number) {
+  if (db.value<number>('SELECT disabled_at FROM users WHERE id = ?', userId)) {
+    throw new AppError(403, '이용이 멈춘 계정입니다. 올림 운영자에게 문의해 주세요.')
+  }
 }
 
 export function endSession(db: Db, token: string | undefined) {
@@ -93,33 +109,43 @@ export function clearLoginFailures(db: Db, key: string) {
 
 // ───────────── API 키(MCP·외부 도구용) ─────────────
 
-export function createApiKey(db: Db, name: string, scope: 'read' | 'write'): ApiKeyRow & { key: string } {
+// 키는 사용자마다 따로다. 남의 키는 목록에도 없고 폐기할 수도 없다.
+
+/** 한 사용자가 동시에 가질 수 있는 키 수 */
+const MAX_KEYS = 20
+
+export function createApiKey(db: Db, userId: number, name: string, scope: 'read' | 'write'): ApiKeyRow & { key: string } {
+  const count = db.value<number>('SELECT COUNT(*) FROM api_keys WHERE user_id = ? AND revoked_at IS NULL', userId) ?? 0
+  if (count >= MAX_KEYS) throw new AppError(409, `API 키는 ${MAX_KEYS}개까지 만들 수 있습니다. 쓰지 않는 키를 먼저 폐기해 주세요.`)
   const key = `ollim_${randomBytes(24).toString('base64url')}`
   const prefix = key.slice(0, 12)
   const now = Date.now()
   const { lastId } = db.run(
-    'INSERT INTO api_keys (name, prefix, key_hash, scope, created_at) VALUES (?, ?, ?, ?, ?)',
-    name, prefix, sha256(key), scope, now,
+    'INSERT INTO api_keys (name, prefix, key_hash, scope, created_at, user_id) VALUES (?, ?, ?, ?, ?, ?)',
+    name, prefix, sha256(key), scope, now, userId,
   )
   return { id: lastId, name, prefix, scope, created_at: now, last_used_at: null, key }
 }
 
-export function listApiKeys(db: Db): ApiKeyRow[] {
+export function listApiKeys(db: Db, userId: number): ApiKeyRow[] {
   return db.all<ApiKeyRow>(
-    'SELECT id, name, prefix, scope, created_at, last_used_at FROM api_keys WHERE revoked_at IS NULL ORDER BY id DESC',
+    'SELECT id, name, prefix, scope, created_at, last_used_at FROM api_keys WHERE user_id = ? AND revoked_at IS NULL ORDER BY id DESC',
+    userId,
   )
 }
 
-export function revokeApiKey(db: Db, id: number): boolean {
-  return db.run('UPDATE api_keys SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL', Date.now(), id).changes > 0
+export function revokeApiKey(db: Db, userId: number, id: number): boolean {
+  return db.run('UPDATE api_keys SET revoked_at = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL', Date.now(), id, userId).changes > 0
 }
 
-/** Authorization: Bearer <키> 를 확인한다. 맞지 않으면 null */
+/** Authorization: Bearer <키> 를 확인한다. 맞지 않거나 키 주인이 이용을 멈춘 계정이면 null */
 export function callerFromApiKey(db: Db, header: string | undefined): Caller | null {
   const match = /^Bearer\s+(\S+)$/i.exec(header ?? '')
   if (!match) return null
-  const row = db.get<{ id: number; name: string; scope: 'read' | 'write'; last_used_at: number | null }>(
-    'SELECT id, name, scope, last_used_at FROM api_keys WHERE key_hash = ? AND revoked_at IS NULL',
+  const row = db.get<{ id: number; name: string; scope: 'read' | 'write'; last_used_at: number | null; user_id: number; user_name: string; role: UserRole }>(
+    `SELECT k.id, k.name, k.scope, k.last_used_at, u.id AS user_id, u.name AS user_name, u.role
+     FROM api_keys k JOIN users u ON u.id = k.user_id
+     WHERE k.key_hash = ? AND k.revoked_at IS NULL AND u.disabled_at IS NULL`,
     sha256(match[1]),
   )
   if (!row) return null
@@ -127,5 +153,11 @@ export function callerFromApiKey(db: Db, header: string | undefined): Caller | n
   if (!row.last_used_at || Date.now() - row.last_used_at > MINUTE) {
     db.run('UPDATE api_keys SET last_used_at = ? WHERE id = ?', Date.now(), row.id)
   }
-  return { actor: `MCP · ${row.name}`, scope: row.scope }
+  return { actor: `MCP · ${row.name}`, scope: row.scope, viewer: { id: row.user_id, name: row.user_name, role: row.role } }
+}
+
+/** 이 PC의 관리자(가장 먼저 만든 관리자). stdio MCP는 이 사용자로 동작한다. 없으면 null */
+export function ownerViewer(db: Db): Viewer | null {
+  const row = db.get<{ id: number; name: string }>("SELECT id, name FROM users WHERE role = 'admin' AND disabled_at IS NULL ORDER BY id LIMIT 1")
+  return row ? { id: row.id, name: row.name, role: 'admin' } : null
 }

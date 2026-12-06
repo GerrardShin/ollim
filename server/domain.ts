@@ -3,6 +3,7 @@ import { NETWORKS, profileUrl } from './networks.ts'
 import type { Network } from './networks.ts'
 import type { Secrets } from './secrets.ts'
 import type { AccountMode, AccountStatus, AccountSummary, Brand, Competitor } from './types.ts'
+import { currentViewer } from './viewer.ts'
 
 /** 사용자에게 그대로 보여 줄 수 있는 오류(한국어 문장 + HTTP 상태) */
 export class AppError extends Error {
@@ -33,6 +34,8 @@ export interface BrandRow {
   description: string
   voice: string
   created_at: number
+  /** 브랜드 주인(사용자 ID). 예전 DB에서 옮겨 오기 전이면 null */
+  owner_id: number | null
 }
 
 export interface AccountRow {
@@ -104,21 +107,34 @@ export function toCompetitor(row: CompetitorRow): Competitor {
   }
 }
 
+// ───────────── 누구의 데이터인가 ─────────────
+// 브랜드는 주인(owner_id)만 본다. 계정·게시물·인박스·리포트처럼 브랜드에 딸린 데이터를 ID로 꺼내는 함수는
+// 모두 canSeeBrand로 확인하고, 다른 사용자의 것이면 '없음'(404)으로 답한다(있는지조차 알리지 않는다).
+// 요청한 사용자(viewer)가 없을 때(예약 게시·지표 동기화 같은 서버 안의 일)는 모든 브랜드를 다룬다.
+
+/** 지금 요청한 사용자가 그 브랜드를 볼 수 있는지 */
+export function canSeeBrand(ctx: Ctx, brandId: number | null | undefined): boolean {
+  const viewer = currentViewer()
+  if (!viewer) return true
+  if (!brandId) return false
+  return ctx.db.value<number>('SELECT owner_id FROM brands WHERE id = ?', brandId) === viewer.id
+}
+
 export function getBrand(ctx: Ctx, id: number): BrandRow {
   const row = ctx.db.get<BrandRow>('SELECT * FROM brands WHERE id = ?', id)
-  if (!row) throw new AppError(404, `브랜드(${id})를 찾을 수 없습니다.`)
+  if (!row || !canSeeBrand(ctx, row.id)) throw new AppError(404, `브랜드(${id})를 찾을 수 없습니다.`)
   return row
 }
 
 export function getAccount(ctx: Ctx, id: number): AccountRow {
   const row = ctx.db.get<AccountRow>('SELECT * FROM accounts WHERE id = ?', id)
-  if (!row) throw new AppError(404, `계정(${id})을 찾을 수 없습니다.`)
+  if (!row || !canSeeBrand(ctx, row.brand_id)) throw new AppError(404, `계정(${id})을 찾을 수 없습니다.`)
   return row
 }
 
 export function getCompetitor(ctx: Ctx, id: number): CompetitorRow {
   const row = ctx.db.get<CompetitorRow>('SELECT * FROM competitors WHERE id = ?', id)
-  if (!row) throw new AppError(404, `경쟁사(${id})를 찾을 수 없습니다.`)
+  if (!row || !canSeeBrand(ctx, row.brand_id)) throw new AppError(404, `경쟁사(${id})를 찾을 수 없습니다.`)
   return row
 }
 
@@ -137,11 +153,17 @@ export function metricAccounts(ctx: Ctx, brandId: number): AccountRow[] {
 }
 
 export function toBrand(ctx: Ctx, row: BrandRow): Brand {
-  return { ...row, accounts: brandAccounts(ctx, row.id).map(toAccountSummary) }
+  const { owner_id: _owner, ...brand } = row
+  return { ...brand, accounts: brandAccounts(ctx, row.id).map(toAccountSummary) }
 }
 
+/** 요청한 사용자의 브랜드(viewer가 없으면 전부) */
 export function listBrands(ctx: Ctx): Brand[] {
-  return ctx.db.all<BrandRow>('SELECT * FROM brands ORDER BY id').map((row) => toBrand(ctx, row))
+  const viewer = currentViewer()
+  const rows = viewer
+    ? ctx.db.all<BrandRow>('SELECT * FROM brands WHERE owner_id = ? ORDER BY id', viewer.id)
+    : ctx.db.all<BrandRow>('SELECT * FROM brands ORDER BY id')
+  return rows.map((row) => toBrand(ctx, row))
 }
 
 /** 계정이 그 브랜드 소속인지 확인하고 돌려준다. */
@@ -151,10 +173,17 @@ export function accountOfBrand(ctx: Ctx, brandId: number, accountId: number): Ac
   return row
 }
 
-export function logActivity(ctx: Ctx, actor: string, action: string, detail = '', brandId: number | null = null) {
-  ctx.db.run('INSERT INTO activity (at, actor, action, detail, brand_id) VALUES (?, ?, ?, ?, ?)', Date.now(), actor, action, detail.slice(0, 500), brandId)
-  // 기록이 끝없이 쌓이지 않게 최근 2,000건만 남긴다.
-  ctx.db.run('DELETE FROM activity WHERE id <= (SELECT id FROM activity ORDER BY id DESC LIMIT 1 OFFSET 2000)')
+/**
+ * 활동 기록. 한 사람은 지금 요청한 사용자(viewer)로 남기고, 다른 사용자의 일로 남겨야 하면 userId를 준다.
+ * 화면에는 내 브랜드의 일과 내가 한 일만 보인다.
+ */
+export function logActivity(ctx: Ctx, actor: string, action: string, detail = '', brandId: number | null = null, userId?: number | null) {
+  ctx.db.run(
+    'INSERT INTO activity (at, actor, action, detail, brand_id, user_id) VALUES (?, ?, ?, ?, ?, ?)',
+    Date.now(), actor, action, detail.slice(0, 500), brandId, userId === undefined ? (currentViewer()?.id ?? null) : userId,
+  )
+  // 기록이 끝없이 쌓이지 않게 최근 20,000건만 남긴다(사용자가 여럿이라 예전보다 넉넉히).
+  ctx.db.run('DELETE FROM activity WHERE id <= (SELECT id FROM activity ORDER BY id DESC LIMIT 1 OFFSET 20000)')
 }
 
 export function networkLabel(network: Network): string {

@@ -5,7 +5,8 @@ import { Building2, Check, Database, Info, KeyRound, Lock, LockOpen, Plus, Save,
 import { offsetLabel } from '../../server/time.ts'
 import type { Brand, BrandInput, GoogleStatus } from '../../server/types.ts'
 import { GoogleButton, GoogleConfigForm, GoogleMark, useGoogleResult } from '../google.tsx'
-import { useAction, useApi, useBrand } from '../lib.ts'
+import { UsersTab } from '../admin.tsx'
+import { ApiError, request, useAction, useApi, useBrand } from '../lib.ts'
 import { MailCard } from '../mail.tsx'
 import { CopyButton, Field, Modal, PageHead, Tabs, confirmDialog } from '../ui.tsx'
 import './Settings.css'
@@ -115,12 +116,14 @@ function BrandFields({ value, onChange, idPrefix }: { value: BrandInput; onChang
 
 // ───────────── 설정 화면 ─────────────
 
-type Tab = 'brand' | 'account' | 'about'
+type Tab = 'brand' | 'account' | 'users' | 'about'
 
 export function SettingsPage() {
+  const { state } = useBrand()
+  const admin = state.user?.role === 'admin'
   const [params, setParams] = useSearchParams()
   // Google 계정 연결을 마치고 돌아오면 ?tab=account 로 내 계정 탭을 연다.
-  const [tab, setTab] = useState<Tab>(params.get('tab') === 'account' ? 'account' : 'brand')
+  const [tab, setTab] = useState<Tab>(params.get('tab') === 'account' ? 'account' : params.get('tab') === 'users' && admin ? 'users' : 'brand')
   const [creating, setCreating] = useState(params.get('new') === 'brand')
 
   // 메뉴의 '새 브랜드'는 ?new=brand로 이 화면을 연다.
@@ -138,11 +141,12 @@ export function SettingsPage() {
 
   return (
     <>
-      <PageHead title="설정" sub="브랜드 정보, 내 계정, 올림 정보를 관리합니다." />
+      <PageHead title="설정" sub={admin ? '브랜드 정보, 내 계정, 사용자와 가입, 올림 정보를 관리합니다.' : '브랜드 정보, 내 계정, 올림 정보를 관리합니다.'} />
       <Tabs<Tab>
         items={[
           { id: 'brand', label: '브랜드' },
           { id: 'account', label: '내 계정' },
+          ...(admin ? [{ id: 'users' as const, label: '사용자' }] : []),
           { id: 'about', label: '정보' },
         ]}
         value={tab}
@@ -150,6 +154,7 @@ export function SettingsPage() {
       />
       {tab === 'brand' && <BrandTab onCreate={() => setCreating(true)} />}
       {tab === 'account' && <AccountTab />}
+      {tab === 'users' && admin && <UsersTab />}
       {tab === 'about' && <AboutTab />}
       {creating && <CreateBrandModal onClose={closeCreate} />}
     </>
@@ -326,11 +331,12 @@ function AccountTab() {
     })
   }
 
+  const admin = state.user?.role === 'admin'
   return (
     <div className="st-layout">
       <div className="st-stack">
         <GoogleCard />
-        <MailCard />
+        {admin && <MailCard />}
         <form className="card" onSubmit={submit}>
           <div className="card-head">
             <div>
@@ -398,16 +404,72 @@ function AccountTab() {
           <dd>{state.user?.name}</dd>
           <dt>이메일</dt>
           <dd>{state.user?.email}</dd>
+          <dt>권한</dt>
+          <dd>{admin ? '관리자(올림 전체 설정과 사용자 관리)' : '사용자(내 브랜드만)'}</dd>
         </dl>
       </section>
+      {!admin && <DeleteAccountCard />}
     </div>
+  )
+}
+
+/** 탈퇴: 내 계정과 내 모든 데이터를 지운다. 확인란에 내 이메일을 적어야 한다. */
+function DeleteAccountCard() {
+  const { state } = useBrand()
+  const email = state.user?.email ?? ''
+  const [confirm, setConfirm] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const ready = confirm.trim().toLowerCase() === email.toLowerCase()
+
+  const remove = async (event: FormEvent) => {
+    event.preventDefault()
+    const ok = await confirmDialog({
+      title: '정말 계정을 지울까요?',
+      message: '내 브랜드, 연결한 소셜 계정, 글·사진, 리포트, API 키와 AI 키가 모두 지워집니다. 되돌릴 수 없습니다.',
+      confirmLabel: '계정 지우기',
+      danger: true,
+    })
+    if (!ok) return
+    setBusy(true)
+    setError('')
+    try {
+      await request('DELETE', '/me', { confirm })
+      window.location.href = '/'
+    } catch (caught) {
+      setError(caught instanceof ApiError ? caught.message : '계정을 지우지 못했습니다.')
+      setBusy(false)
+    }
+  }
+
+  return (
+    <form className="card st-danger" onSubmit={remove}>
+      <div className="card-head">
+        <div>
+          <h3 className="card-title row">
+            <Trash2 size={17} /> 계정 삭제(탈퇴)
+          </h3>
+          <p className="card-sub">내 계정과 내 모든 데이터를 바로 지웁니다. 연결한 Bluesky 로그인도 폐기합니다.</p>
+        </div>
+      </div>
+      <Field label={`확인을 위해 내 이메일(${email})을 적어 주세요`} htmlFor="delete-confirm">
+        <input id="delete-confirm" className="input" autoComplete="off" value={confirm} onChange={(event) => setConfirm(event.target.value)} />
+      </Field>
+      {error && <p className="field-error" style={{ marginTop: 12 }} role="alert">{error}</p>}
+      <button className="btn btn-danger" style={{ marginTop: 16 }} disabled={busy || !ready}>
+        <Trash2 size={16} /> {busy ? '지우는 중…' : '계정과 모든 데이터 지우기'}
+      </button>
+    </form>
   )
 }
 
 /** 내 계정의 Google 연결과, 올림 전체의 Google 로그인 설정(클라이언트 ID·보안 비밀번호) */
 function GoogleCard() {
   const { state } = useBrand()
-  const status = useApi<GoogleStatus>('/google').data
+  const admin = state.user?.role === 'admin'
+  // 클라이언트 설정(ID·리디렉션 URI)은 관리자만 본다. 일반 사용자는 켜져 있는지만 알면 된다.
+  const status = useApi<GoogleStatus>(admin ? '/google' : null).data
+  const enabled = state.google.enabled
   const result = useGoogleResult()
   const action = useAction()
   const user = state.user
@@ -456,12 +518,12 @@ function GoogleCard() {
                 연결 끊기
               </button>
             </span>
-          ) : status?.enabled ? (
+          ) : enabled ? (
             <GoogleButton purpose="link" className="btn-sm">
               Google 계정 연결
             </GoogleButton>
           ) : (
-            <span className="muted small">아래에서 Google 로그인을 먼저 설정해 주세요.</span>
+            <span className="muted small">{admin ? '아래에서 Google 로그인을 먼저 설정해 주세요.' : 'Google 로그인이 꺼져 있습니다.'}</span>
           )}
         </dd>
         {status?.enabled && (
@@ -493,6 +555,7 @@ function GoogleCard() {
 
 function AboutTab() {
   const { state } = useBrand()
+  const admin = state.user?.role === 'admin'
   return (
     <div className="st-layout">
       <section className="card">
@@ -532,8 +595,8 @@ function AboutTab() {
             )}
             <Link to="/ai" className="small" style={{ marginLeft: 8 }}>AI · MCP 설정</Link>
           </dd>
-          <dt>비밀 열쇠</dt>
-          <dd>
+          {admin && <dt>비밀 열쇠</dt>}
+          {admin && <dd>
             {state.key_store === 'file' ? (
               <span className="badge badge-warning">
                 <LockOpen /> 파일에 그대로
@@ -550,10 +613,16 @@ function AboutTab() {
                   ? 'OLLIM_SECRET'
                   : 'data/secret.key'}
             </span>
+          </dd>}
+          <dt>개인정보</dt>
+          <dd>
+            <a href="/privacy" target="_blank" rel="noopener noreferrer" className="small">
+              개인정보처리방침
+            </a>
           </dd>
         </dl>
       </section>
-      <section className="card">
+      {admin && <section className="card">
         <div className="card-head">
           <div>
             <h3 className="card-title row">
@@ -577,7 +646,7 @@ function AboutTab() {
                 : '암호를 푸는 열쇠(secret.key)도 같은 폴더에 그대로 있어서, 백업을 가진 사람은 비밀값을 풀 수 있습니다. 백업을 조심해서 보관하세요.'}
           </span>
         </div>
-      </section>
+      </section>}
     </div>
   )
 }

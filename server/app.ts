@@ -12,8 +12,8 @@ import { z } from 'zod'
 import { AI_PROVIDERS, AI_PROVIDER_IDS, aiStatus, compose, improve, insights, removeAiKey, saveAiChoice, saveAiKey, suggestReply } from './ai.ts'
 import { accountAnalytics, brandOverview, competitorComparison, linkStats, listPosts, resolveRange } from './analytics.ts'
 import {
-  SESSION_COOKIE, SESSION_DAYS, callerFromApiKey, checkLoginAllowed, clearLoginFailures, createApiKey, createSession, endSession, hashPassword,
-  listApiKeys, recordLoginFailure, revokeApiKey, sessionUser, verifyPassword,
+  SESSION_COOKIE, SESSION_DAYS, assertActive, callerFromApiKey, checkLoginAllowed, clearLoginFailures, createApiKey, createSession, endSession,
+  hashPassword, listApiKeys, recordLoginFailure, revokeApiKey, sessionUser, touchLogin, verifyPassword,
 } from './auth.ts'
 import { blueskyClientMetadata, blueskyJwks, blueskyOAuthStatus, finishBlueskyOAuth, pruneBlueskySessions, startBlueskyOAuth } from './bluesky-oauth.ts'
 import { createBrand, deleteBrand, updateBrand } from './brands.ts'
@@ -32,6 +32,7 @@ import { mailStatus, removeMailConfig, saveMailConfig, sendTestMail } from './ma
 import { handleMcpHttp } from './mcp.ts'
 import { MAX_UPLOAD, MEDIA_FILE, mimeOfFile, saveUpload } from './media.ts'
 import { RESET_MINUTES, consumeTempPassword, passwordResetEnabled, requestPasswordReset } from './password-reset.ts'
+import { privacyHtml } from './privacy.ts'
 import { NETWORK_IDS, POST_KINDS, isNetwork } from './networks.ts'
 import type { PostKind } from './networks.ts'
 import {
@@ -42,6 +43,15 @@ import { addAccount, addCompetitor, removeAccount, removeCompetitor, setAccountS
 import { isDateStr } from './time.ts'
 import { TOOLS } from './tools.ts'
 import type { ActivityRow, AppState, McpInfo, Me, PostSort } from './types.ts'
+import {
+  cancelPendingSignup, completeSignup, deleteMe, deleteUserByAdmin, listUsers, operatorInfo, pendingSignup, saveSignupSettings, setUserDisabled,
+  signupActive, signupSettings,
+} from './users.ts'
+import { runAs } from './viewer.ts'
+import type { Viewer } from './viewer.ts'
+
+/** 가입 대기 쿠키(Google로 처음 온 사람이 동의 화면에서 가입을 마칠 때까지, 30분) */
+const SIGNUP_COOKIE = 'ollim_signup'
 
 z.config(z.locales.ko())
 
@@ -95,6 +105,12 @@ const Schemas = {
   insights: z.object({ brand_id: ID, from: z.string().optional(), to: z.string().optional() }),
   aiReply: z.object({ inbox_id: ID }),
   apiKey: z.object({ name: z.string().trim().min(1).max(40), scope: z.enum(['read', 'write']) }),
+  signup: z.object({ name: z.string().max(40), agree_privacy: z.boolean(), agree_age: z.boolean() }),
+  signupSettings: z.object({
+    open: z.boolean(), operator_name: z.string().max(60), operator_email: z.string().max(120),
+    brand_limit: z.number().int(), storage_mb: z.number().int(),
+  }),
+  deleteMe: z.object({ confirm: z.string().max(200) }),
 }
 
 async function readBody<S extends z.ZodType>(c: Context, schema: S): Promise<z.infer<S>> {
@@ -181,7 +197,10 @@ export function createApp(ctx: Ctx, options: { secureCookie: boolean }) {
     })
   })
 
-  // MCP(Streamable HTTP). 'Authorization: Bearer <API 키>'가 필요하다.
+  // 개인정보처리방침(가입할 때 동의를 받는다). 로그인 없이 누구나 볼 수 있다.
+  app.get('/privacy', (c) => c.html(privacyHtml(operatorInfo(ctx))))
+
+  // MCP(Streamable HTTP). 'Authorization: Bearer <API 키>'가 필요하다. 도구는 키를 만든 사용자로 실행한다.
   app.all('/mcp', async (c) => {
     const caller = callerFromApiKey(ctx.db, c.req.header('authorization'))
     if (!caller) {
@@ -210,28 +229,44 @@ export function createApp(ctx: Ctx, options: { secureCookie: boolean }) {
     setCookie(c, SESSION_COOKIE, createSession(ctx.db, userId, mustChange), {
       httpOnly: true, sameSite: 'Lax', secure: options.secureCookie, path: '/', maxAge: SESSION_DAYS * 86_400,
     })
+    touchLogin(ctx.db, userId)
   }
+  const googleOn = () => googleStatus(ctx).enabled
+  const viewerOf = (user: Me): Viewer => ({ id: user.id, name: user.name, role: user.role })
 
-  api.get('/state', (c) => c.json<AppState>({
-    setupNeeded: !hasUsers(),
-    demo: ctx.demo,
-    user: sessionUser(ctx.db, getCookie(c, SESSION_COOKIE)),
-    demoLogin: ctx.demo ? DEMO_LOGIN : null,
-    google: { enabled: googleStatus(ctx).enabled, redirect_uri: googleRedirectUri(ctx) },
-    ai: aiStatus(ctx),
-    bluesky_oauth: blueskyOAuthStatus(ctx),
-    password_reset: { enabled: passwordResetEnabled(ctx), minutes: RESET_MINUTES },
-    key_store: ctx.secrets.store,
-    version: ctx.version,
-  }))
+  api.get('/state', (c) => {
+    const user = sessionUser(ctx.db, getCookie(c, SESSION_COOKIE))
+    const pending = user ? null : pendingSignup(ctx, getCookie(c, SIGNUP_COOKIE))
+    return c.json<AppState>({
+      setupNeeded: !hasUsers(),
+      demo: ctx.demo,
+      user,
+      demoLogin: ctx.demo ? DEMO_LOGIN : null,
+      google: { enabled: googleOn(), redirect_uri: googleRedirectUri(ctx) },
+      ai: aiStatus(ctx, user ? viewerOf(user) : null),
+      bluesky_oauth: blueskyOAuthStatus(ctx),
+      password_reset: { enabled: passwordResetEnabled(ctx), minutes: RESET_MINUTES },
+      key_store: ctx.secrets.store,
+      version: ctx.version,
+      signup: { open: signupActive(ctx, googleOn()) },
+      pending_signup: pending ? { email: pending.email, name: pending.name } : null,
+    })
+  })
 
   api.post('/setup', async (c) => {
     const body = await readBody(c, Schemas.setup)
     if (hasUsers()) throw new AppError(409, '이미 관리자 계정이 있습니다. 로그인해 주세요.')
-    const id = ctx.db.run(
-      'INSERT INTO users (email, name, pw_hash, created_at) VALUES (?, ?, ?, ?)',
-      body.email.toLowerCase(), body.name, await hashPassword(body.password), Date.now(),
-    ).lastId
+    const hash = await hashPassword(body.password)
+    const id = ctx.db.tx(() => {
+      if (hasUsers()) throw new AppError(409, '이미 관리자 계정이 있습니다. 로그인해 주세요.')
+      const created = ctx.db.run(
+        "INSERT INTO users (email, name, pw_hash, created_at, role) VALUES (?, ?, ?, ?, 'admin')",
+        body.email.toLowerCase(), body.name, hash, Date.now(),
+      ).lastId
+      // 관리자를 만들기 전에 있던(주인이 없는) 브랜드는 첫 관리자의 것으로 한다.
+      ctx.db.run('UPDATE brands SET owner_id = ? WHERE owner_id IS NULL', created)
+      return created
+    })
     startSession(c, id)
     logActivity(ctx, body.name, '관리자 계정 만들기', body.email)
     return c.json({ ok: true })
@@ -250,6 +285,7 @@ export function createApp(ctx: Ctx, options: { secureCookie: boolean }) {
       throw new AppError(401, '이메일이나 비밀번호가 맞지 않습니다.')
     }
     clearLoginFailures(ctx.db, key)
+    assertActive(ctx.db, user.id)
     startSession(c, user.id, byTemp)
     if (byTemp) logActivity(ctx, user.name, '임시 비밀번호로 로그인', '새 비밀번호를 정해야 함')
     return c.json({ ok: true, must_change_password: byTemp })
@@ -259,6 +295,19 @@ export function createApp(ctx: Ctx, options: { secureCookie: boolean }) {
   api.post('/password-reset', async (c) => {
     const body = await readBody(c, Schemas.passwordReset)
     void requestPasswordReset(ctx, body.email, { ip: c.req.header('cf-connecting-ip') })
+    return c.json({ ok: true })
+  })
+
+  api.post('/signup', async (c) => {
+    const body = await readBody(c, Schemas.signup)
+    const userId = completeSignup(ctx, getCookie(c, SIGNUP_COOKIE), body, googleOn())
+    deleteCookie(c, SIGNUP_COOKIE, { path: '/api' })
+    startSession(c, userId)
+    return c.json({ ok: true })
+  })
+  api.post('/signup/cancel', (c) => {
+    cancelPendingSignup(ctx, getCookie(c, SIGNUP_COOKIE))
+    deleteCookie(c, SIGNUP_COOKIE, { path: '/api' })
     return c.json({ ok: true })
   })
 
@@ -306,6 +355,11 @@ export function createApp(ctx: Ctx, options: { secureCookie: boolean }) {
     deleteCookie(c, GOOGLE_STATE_COOKIE, { path: GOOGLE_COOKIE_PATH })
     try {
       const result = await finishGoogle(ctx, { state: c.req.query('state'), code: c.req.query('code'), error: c.req.query('error') }, cookieState)
+      if (result.purpose === 'signup') {
+        // 처음 보는 Google 계정: 동의 화면(개인정보처리방침·만 14세 이상)에서 가입을 마치게 한다.
+        setCookie(c, SIGNUP_COOKIE, result.token, { httpOnly: true, sameSite: 'Lax', secure: options.secureCookie, path: '/api', maxAge: 30 * 60 })
+        return c.redirect('/?signup=1', 302)
+      }
       if (result.purpose === 'link') return c.redirect(googleBack('link', 'google=linked'), 302)
       startSession(c, result.userId)
       return c.redirect('/', 302)
@@ -349,10 +403,16 @@ export function createApp(ctx: Ctx, options: { secureCookie: boolean }) {
       throw new AppError(403, '임시 비밀번호로 로그인했습니다. 먼저 새 비밀번호를 정해 주세요.')
     }
     c.set('user', user)
-    await next()
+    // 이 요청이 끝날 때까지 이 사용자의 브랜드만 보인다(domain.ts의 canSeeBrand).
+    await runAs(viewerOf(user), () => next())
   })
 
   const actor = (c: Context<Env>) => c.get('user').name
+  const viewer = (c: Context<Env>) => viewerOf(c.get('user'))
+  /** 올림 전체 설정과 사용자 관리는 관리자만 한다. */
+  const adminOnly = (c: Context<Env>) => {
+    if (c.get('user').role !== 'admin') throw new AppError(403, '관리자만 할 수 있습니다.')
+  }
   const idParam = (c: Context, name = 'id') => toId(c.req.param(name))
   const rangeOf = (c: Context, timeZone: string) => resolveRange(c.req.query('from'), c.req.query('to'), timeZone)
 
@@ -376,9 +436,16 @@ export function createApp(ctx: Ctx, options: { secureCookie: boolean }) {
     return c.json({ ok: true })
   })
 
-  // 브랜드
+  // 탈퇴: 내 계정과 내 브랜드·데이터를 모두 지운다(확인란에 내 이메일).
+  api.delete('/me', async (c) => {
+    await deleteMe(ctx, c.get('user'), (await readBody(c, Schemas.deleteMe)).confirm)
+    deleteCookie(c, SESSION_COOKIE, { path: '/' })
+    return c.json({ ok: true })
+  })
+
+  // 브랜드(내 브랜드만)
   api.get('/brands', (c) => c.json(listBrands(ctx)))
-  api.post('/brands', async (c) => c.json(createBrand(ctx, await readBody(c, Schemas.brand), actor(c))))
+  api.post('/brands', async (c) => c.json(createBrand(ctx, await readBody(c, Schemas.brand), viewer(c))))
   api.patch('/brands/:id', async (c) => c.json(updateBrand(ctx, idParam(c), await readBody(c, Schemas.brand), actor(c))))
   api.delete('/brands/:id', async (c) => {
     deleteBrand(ctx, idParam(c), actor(c))
@@ -505,8 +572,8 @@ export function createApp(ctx: Ctx, options: { secureCookie: boolean }) {
   api.get('/brands/:id/reports', (c) => c.json(listReports(ctx, idParam(c))))
   api.post('/brands/:id/reports', async (c) => {
     const body = await readBody(c, Schemas.report)
-    const ai = aiStatus(ctx)
-    if (body.ai_summary && !ai.available) throw new AppError(400, `AI 요약을 넣으려면 먼저 AI · MCP 화면에서 ${ai.provider_label} API 키를 설정해 주세요.`)
+    const ai = aiStatus(ctx, viewer(c))
+    if (body.ai_summary && !ai.available) throw new AppError(400, `AI 요약을 넣으려면 먼저 AI · MCP 화면에서 내 ${ai.provider_label} API 키를 넣어 주세요.`)
     return c.json(await createReport(ctx, idParam(c), body, actor(c)))
   })
   api.get('/reports/:id', (c) => c.json(getReport(ctx, idParam(c))))
@@ -517,27 +584,27 @@ export function createApp(ctx: Ctx, options: { secureCookie: boolean }) {
   })
 
   // AI
-  api.get('/ai/status', (c) => c.json(aiStatus(ctx)))
+  api.get('/ai/status', (c) => c.json(aiStatus(ctx, viewer(c))))
   api.put('/ai/settings', async (c) => {
     const body = await readBody(c, Schemas.aiChoice)
-    saveAiChoice(ctx, body)
-    const status = aiStatus(ctx)
+    saveAiChoice(ctx, viewer(c), body)
+    const status = aiStatus(ctx, viewer(c))
     logActivity(ctx, actor(c), 'AI 모델 고르기', `${status.provider_label} · ${status.model_label}`)
     return c.json(status)
   })
   api.put('/ai/key', async (c) => {
     const body = await readBody(c, Schemas.aiKey)
-    saveAiKey(ctx, body.provider, body.apiKey)
+    saveAiKey(ctx, viewer(c), body.provider, body.apiKey)
     logActivity(ctx, actor(c), `${AI_PROVIDERS[body.provider].label} API 키 저장`)
-    return c.json(aiStatus(ctx))
+    return c.json(aiStatus(ctx, viewer(c)))
   })
   api.delete('/ai/key', (c) => {
     const asked = c.req.query('provider') ?? 'claude'
     const provider = AI_PROVIDER_IDS.find((id) => id === asked)
     if (!provider) throw new AppError(400, '알 수 없는 AI 제공자입니다.')
-    removeAiKey(ctx, provider)
+    removeAiKey(ctx, viewer(c), provider)
     logActivity(ctx, actor(c), `${AI_PROVIDERS[provider].label} API 키 삭제`)
-    return c.json(aiStatus(ctx))
+    return c.json(aiStatus(ctx, viewer(c)))
   })
   api.post('/ai/compose', async (c) => c.json(await compose(ctx, await readBody(c, Schemas.compose))))
   api.post('/ai/improve', async (c) => c.json(await improve(ctx, await readBody(c, Schemas.improve))))
@@ -549,50 +616,110 @@ export function createApp(ctx: Ctx, options: { secureCookie: boolean }) {
   api.post('/ai/reply', async (c) => c.json(await suggestReply(ctx, (await readBody(c, Schemas.aiReply)).inbox_id)))
 
   // Google 로그인 설정과 내 계정 연결
-  api.get('/google', (c) => c.json(googleStatus(ctx)))
-  api.put('/google', async (c) => c.json(saveGoogleConfig(ctx, await readBody(c, Schemas.google), actor(c))))
-  api.delete('/google', (c) => c.json(removeGoogleConfig(ctx, actor(c))))
+  api.get('/google', (c) => {
+    adminOnly(c)
+    return c.json(googleStatus(ctx))
+  })
+  api.put('/google', async (c) => {
+    adminOnly(c)
+    return c.json(saveGoogleConfig(ctx, await readBody(c, Schemas.google), actor(c)))
+  })
+  api.delete('/google', (c) => {
+    adminOnly(c)
+    return c.json(removeGoogleConfig(ctx, actor(c)))
+  })
   api.delete('/me/google', (c) => {
     unlinkGoogle(ctx, c.get('user'))
     return c.json({ ok: true })
   })
 
   // 메일 보내기(SMTP) 설정. 비밀번호를 잊었을 때 임시 비밀번호를 보내는 데 쓴다.
-  api.get('/mail', (c) => c.json(mailStatus(ctx)))
+  api.get('/mail', (c) => {
+    adminOnly(c)
+    return c.json(mailStatus(ctx))
+  })
   // 저장하기 전에 메일 서버에 로그인해 보고, 안 되면 저장하지 않는다.
-  api.put('/mail', async (c) => c.json(await saveMailConfig(ctx, await readBody(c, Schemas.mail), actor(c))))
-  api.delete('/mail', (c) => c.json(removeMailConfig(ctx, actor(c))))
+  api.put('/mail', async (c) => {
+    adminOnly(c)
+    return c.json(await saveMailConfig(ctx, await readBody(c, Schemas.mail), actor(c)))
+  })
+  api.delete('/mail', (c) => {
+    adminOnly(c)
+    return c.json(removeMailConfig(ctx, actor(c)))
+  })
   // 시험 메일은 로그인한 사람 자신의 주소로만 보낸다(올림을 남에게 메일 보내는 데 쓰지 못하게).
   api.post('/mail/test', async (c) => {
+    adminOnly(c)
     const me = c.get('user')
     await sendTestMail(ctx, me.email, me.name)
     return c.json({ ok: true })
   })
 
   // API 키·MCP
-  api.get('/keys', (c) => c.json(listApiKeys(ctx.db)))
+  api.get('/keys', (c) => c.json(listApiKeys(ctx.db, c.get('user').id)))
   api.post('/keys', async (c) => {
     const body = await readBody(c, Schemas.apiKey)
-    const created = createApiKey(ctx.db, body.name, body.scope)
+    const created = createApiKey(ctx.db, c.get('user').id, body.name, body.scope)
     logActivity(ctx, actor(c), 'API 키 만들기', `${body.name} (${body.scope === 'write' ? '읽기·쓰기' : '읽기 전용'})`)
     return c.json(created)
   })
   api.delete('/keys/:id', (c) => {
-    if (!revokeApiKey(ctx.db, idParam(c))) throw new AppError(404, '이미 폐기했거나 없는 키입니다.')
+    if (!revokeApiKey(ctx.db, c.get('user').id, idParam(c))) throw new AppError(404, '이미 폐기했거나 없는 키입니다.')
     logActivity(ctx, actor(c), 'API 키 폐기', `#${idParam(c)}`)
     return c.json({ ok: true })
   })
-  api.get('/mcp-info', (c) => c.json<McpInfo>({
-    http_url: `${ctx.baseUrl}/mcp`,
-    stdio_command: process.execPath,
-    stdio_args: ['--disable-warning=ExperimentalWarning', join(PROJECT_DIR, 'server', 'mcp-stdio.ts'), ...(ctx.demo ? ['--demo'] : [])],
-    project_dir: PROJECT_DIR,
-    demo: ctx.demo,
-    tools: TOOLS.map((tool) => ({ name: tool.name, title: tool.title, scope: tool.scope })),
-  }))
+  api.get('/mcp-info', (c) => {
+    // stdio는 이 PC에서 직접 띄우는 방식이라 관리자에게만 알려 준다(이 PC의 경로가 들어 있다).
+    const admin = c.get('user').role === 'admin'
+    return c.json<McpInfo>({
+      http_url: `${ctx.baseUrl}/mcp`,
+      stdio_command: admin ? process.execPath : null,
+      stdio_args: admin ? ['--disable-warning=ExperimentalWarning', join(PROJECT_DIR, 'server', 'mcp-stdio.ts'), ...(ctx.demo ? ['--demo'] : [])] : [],
+      project_dir: admin ? PROJECT_DIR : null,
+      demo: ctx.demo,
+      tools: TOOLS.map((tool) => ({ name: tool.name, title: tool.title, scope: tool.scope })),
+    })
+  })
+  // 활동 기록: 내 브랜드에서 일어난 일과 내가 한 일만
   api.get('/activity', (c) => {
     const limit = Math.min(200, Math.max(1, Number(c.req.query('limit') ?? 30) || 30))
-    return c.json(ctx.db.all<ActivityRow>('SELECT id, at, actor, action, detail, brand_id FROM activity ORDER BY at DESC, id DESC LIMIT ?', limit))
+    const me = c.get('user').id
+    return c.json(ctx.db.all<ActivityRow>(
+      `SELECT id, at, actor, action, detail, brand_id FROM activity
+       WHERE brand_id IN (SELECT id FROM brands WHERE owner_id = ?) OR (brand_id IS NULL AND user_id = ?)
+       ORDER BY at DESC, id DESC LIMIT ?`,
+      me, me, limit,
+    ))
+  })
+
+  // ───────────── 관리자: 가입 설정과 사용자 관리 ─────────────
+  // 관리자도 다른 사용자의 브랜드 안(게시물·지표·인박스 등)은 보지 않는다. 목록에는 이름·이메일·가입일·브랜드 수·용량만 있다.
+  api.get('/admin/signup', (c) => {
+    adminOnly(c)
+    return c.json(signupSettings(ctx, googleOn()))
+  })
+  api.put('/admin/signup', async (c) => {
+    adminOnly(c)
+    return c.json(saveSignupSettings(ctx, await readBody(c, Schemas.signupSettings), actor(c), googleOn()))
+  })
+  api.get('/admin/users', (c) => {
+    adminOnly(c)
+    return c.json(listUsers(ctx))
+  })
+  api.post('/admin/users/:id/disable', (c) => {
+    adminOnly(c)
+    setUserDisabled(ctx, viewer(c), idParam(c), true)
+    return c.json({ ok: true })
+  })
+  api.post('/admin/users/:id/enable', (c) => {
+    adminOnly(c)
+    setUserDisabled(ctx, viewer(c), idParam(c), false)
+    return c.json({ ok: true })
+  })
+  api.delete('/admin/users/:id', async (c) => {
+    adminOnly(c)
+    await deleteUserByAdmin(ctx, viewer(c), idParam(c))
+    return c.json({ ok: true })
   })
 
   api.all('*', () => {

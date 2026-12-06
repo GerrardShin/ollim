@@ -90,8 +90,10 @@ test('xAI 키: 형식 검사, 암호화 저장, 키가 Grok에만 있으면 Grok
   assert.equal(saved.data.available, true)
   assert.equal(saved.data.model, 'grok-4.7')
   assert.equal(saved.data.source, 'settings')
-  // 키는 암호문으로만 남는다.
-  const stored = env.ctx.db.setting('xai_api_key')!
+  // 키는 그 사용자의 설정에 암호문으로만 남는다(올림 전체 설정에는 없다).
+  const me = env.ctx.db.value<number>('SELECT id FROM users ORDER BY id LIMIT 1')!
+  assert.equal(env.ctx.db.setting('xai_api_key'), undefined)
+  const stored = env.ctx.db.userSetting(me, 'xai_api_key')!
   assert.ok(stored.startsWith('v1:') && !stored.includes(FAKE_XAI_KEY))
   // 상태 응답 어디에도 키가 나가지 않는다.
   assert.ok(!JSON.stringify(saved.data).includes(FAKE_XAI_KEY))

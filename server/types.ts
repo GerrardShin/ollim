@@ -3,6 +3,13 @@
 // ─ 엔드포인트 목록 (모두 /api 아래, 로그인 쿠키 필요. 표시가 없으면 JSON) ─
 // GET    /state                              → AppState (로그인 없이 호출 가능)
 // POST   /setup {name,email,password}        첫 관리자 계정 만들기
+// POST   /signup SignupInput                 Google로 처음 들어온 사람의 가입 마치기(개인정보처리방침·만 14세 이상 동의, 로그인 없이. 가입 대기 쿠키 필요)
+// POST   /signup/cancel                      가입 대기 취소
+// GET    /privacy (API 아님, HTML)           개인정보처리방침
+// DELETE /me {confirm}                       내 계정과 내 브랜드·데이터를 모두 지우기(confirm에 내 이메일)
+// GET    /admin/signup · PUT /admin/signup SignupSettingsInput → SignupSettings   (관리자만. 가입 받기·운영자 정보·사용자 한도)
+// GET    /admin/users                        → AdminUser[]  (관리자만. 브랜드 안의 내용은 보지 않는다)
+// POST   /admin/users/:id/disable · /enable · DELETE /admin/users/:id   (관리자만. 일반 사용자만 멈추거나 지울 수 있다)
 // POST   /login {email,password} · POST /logout · POST /me/password {current,next}  (비밀번호가 없는 계정이나 임시 비밀번호로 들어온 세션은 current를 비워 보낸다)
 // POST   /password-reset {email}             → { ok }  (로그인 없이. 가입한 이메일이면 임시 비밀번호 메일을 보낸다. 가입 여부와 상관없이 같은 답)
 // GET    /mail · PUT /mail MailInput · DELETE /mail → MailStatus   (메일 보내기 SMTP 설정. PUT은 저장 전에 로그인해 본다)
@@ -86,10 +93,14 @@ export type DateStr = string
 /** epoch 밀리초 */
 export type Millis = number
 
+/** admin: 올림 전체 설정과 사용자 관리. member: 가입한 일반 사용자. 둘 다 자기 브랜드만 본다 */
+export type UserRole = 'admin' | 'member'
+
 export interface Me {
   id: ID
   name: string
   email: string
+  role: UserRole
   /** 비밀번호로도 로그인할 수 있는지. Google 계정으로 만든 관리자는 비밀번호를 만들기 전까지 false */
   has_password: boolean
   /** 묶은 Google 계정의 이메일. 묶지 않았으면 null */
@@ -219,6 +230,57 @@ export interface AppState {
   /** 비밀값을 잠그는 열쇠를 둔 곳(env: OLLIM_SECRET, dpapi: Windows 계정으로 잠금, file: 평문 파일) */
   key_store: 'env' | 'dpapi' | 'file'
   version: string
+  /** 처음 보는 Google 계정으로 가입할 수 있는지(Google 로그인·가입 받기·운영자 정보가 모두 있을 때) */
+  signup: { open: boolean }
+  /** Google로 처음 들어와 동의 화면에서 가입을 마칠 차례면 그 Google 계정 정보 */
+  pending_signup: { email: string; name: string } | null
+}
+
+/** 가입 마치기. 두 동의는 모두 꼭 true여야 한다 */
+export interface SignupInput {
+  name: string
+  /** 개인정보 수집·이용(개인정보처리방침)에 동의 */
+  agree_privacy: boolean
+  /** 만 14세 이상 */
+  agree_age: boolean
+}
+
+/** 관리자가 정하는 가입 설정 */
+export interface SignupSettingsInput {
+  /** 처음 보는 Google 계정의 가입을 받는지 */
+  open: boolean
+  /** 개인정보처리방침에 적을 운영자(개인정보 보호책임자) 이름과 문의 이메일 */
+  operator_name: string
+  operator_email: string
+  /** 일반 사용자 한 명이 만들 수 있는 브랜드 수 */
+  brand_limit: number
+  /** 일반 사용자 한 명이 올릴 수 있는 사진·영상 용량(MB) */
+  storage_mb: number
+}
+
+export interface SignupSettings extends SignupSettingsInput {
+  /** 실제로 가입을 받는 중인지(open이어도 Google 로그인이나 운영자 정보가 없으면 받지 않는다) */
+  active: boolean
+  /** 가입을 받으려면 더 해야 할 일 */
+  missing: string[]
+  google_enabled: boolean
+  privacy_version: string
+  privacy_url: string
+}
+
+/** 관리자 화면의 사용자 목록. 브랜드 안의 내용(게시물·지표 등)은 넣지 않는다 */
+export interface AdminUser {
+  id: ID
+  name: string
+  email: string
+  role: UserRole
+  created_at: Millis
+  last_login_at: Millis | null
+  disabled_at: Millis | null
+  privacy_agreed_at: Millis | null
+  google: boolean
+  brands: number
+  storage_bytes: number
 }
 
 // ─ 브랜드·계정 ─
@@ -716,10 +778,10 @@ export interface ActivityRow {
 export interface McpInfo {
   /** Streamable HTTP 주소(예: http://localhost:4300/mcp) */
   http_url: string
-  /** stdio 실행 명령(node)과 인수 */
-  stdio_command: string
+  /** stdio 실행 명령(node)과 인수. 이 PC에서만 쓰는 방식이라 관리자에게만 알려 준다(그 밖에는 null) */
+  stdio_command: string | null
   stdio_args: string[]
-  project_dir: string
+  project_dir: string | null
   demo: boolean
   tools: { name: string; title: string; scope: 'read' | 'write' }[]
 }

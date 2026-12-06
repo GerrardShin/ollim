@@ -2,7 +2,7 @@
 
 import { liveConnector, liveRef } from './connectors/index.ts'
 import { ConnectorError } from './connectors/types.ts'
-import { AppError, excerpt, getAccount, getBrand, logActivity } from './domain.ts'
+import { AppError, canSeeBrand, excerpt, getAccount, getBrand, logActivity } from './domain.ts'
 import type { Ctx } from './domain.ts'
 import { NETWORKS, countChars } from './networks.ts'
 import type { Network } from './networks.ts'
@@ -91,11 +91,13 @@ export function listInbox(ctx: Ctx, brandId: number, query: { status?: string; a
 }
 
 function getItem(ctx: Ctx, id: number): InboxRow {
-  const row = ctx.db.get<InboxRow>(
-    'SELECT i.*, a.network, a.handle, a.mode FROM inbox_items i JOIN accounts a ON a.id = i.account_id WHERE i.id = ?', id,
+  const row = ctx.db.get<InboxRow & { brand_id: number }>(
+    'SELECT i.*, a.network, a.handle, a.mode, a.brand_id FROM inbox_items i JOIN accounts a ON a.id = i.account_id WHERE i.id = ?', id,
   )
-  if (!row) throw new AppError(404, `인박스 항목(${id})을 찾을 수 없습니다.`)
-  return row
+  // 다른 사용자의 브랜드 항목은 없는 것으로 답한다.
+  if (!row || !canSeeBrand(ctx, row.brand_id)) throw new AppError(404, `인박스 항목(${id})을 찾을 수 없습니다.`)
+  const { brand_id: _brand, ...item } = row
+  return item
 }
 
 export function inboxItem(ctx: Ctx, id: number): InboxItem {
@@ -136,7 +138,8 @@ export function markInbox(ctx: Ctx, ids: number[], status: InboxStatus, brandId?
       const row = ctx.db.get<{ status: InboxStatus; brand_id: number }>(
         'SELECT i.status, a.brand_id FROM inbox_items i JOIN accounts a ON a.id = i.account_id WHERE i.id = ?', id,
       )
-      if (!row || (brandId && row.brand_id !== brandId)) continue
+      // 다른 사용자의 브랜드 항목은 건드리지 않는다.
+      if (!row || (brandId && row.brand_id !== brandId) || !canSeeBrand(ctx, row.brand_id)) continue
       // 보관을 풀 때(read로) 답장했던 항목은 '답장함'으로 돌려놓는다.
       const next = status === 'read' && row.status === 'archived' && ctx.db.value<number>('SELECT replied_at FROM inbox_items WHERE id = ?', id)
         ? 'replied'

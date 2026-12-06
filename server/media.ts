@@ -7,6 +7,8 @@ import type { PublishMedia } from './connectors/types.ts'
 import { AppError } from './domain.ts'
 import type { Ctx } from './domain.ts'
 import type { MediaItem } from './types.ts'
+import { assertStorageQuota } from './users.ts'
+import { currentViewer } from './viewer.ts'
 
 export const MAX_UPLOAD = 50 * 1024 * 1024
 const MAX_REMOTE = 20 * 1024 * 1024
@@ -42,15 +44,29 @@ function sniff(data: Uint8Array): string | null {
   return null
 }
 
+/** 파일을 저장한다. 올린 사용자(viewer)를 함께 남기고, 일반 사용자면 용량 한도를 확인한다. */
 export async function storeMedia(ctx: Ctx, data: Uint8Array, name: string): Promise<MediaItem> {
   const mime = sniff(data)
   if (!mime || !TYPES[mime]) throw new AppError(415, 'JPG·PNG·WEBP·GIF 사진이나 MP4·MOV·WEBM 동영상만 올릴 수 있습니다.')
+  const viewer = currentViewer()
+  await assertStorageQuota(ctx, viewer, data.length)
   const { ext, kind } = TYPES[mime]
   const file = `${randomBytes(16).toString('hex')}.${ext}`
   await writeFile(join(ctx.mediaDir, file), data)
   const safeName = name.replace(/[\r\n\\/]/g, '_').slice(0, 100)
-  ctx.db.run('INSERT INTO media (file, name, mime, size, created_at) VALUES (?, ?, ?, ?, ?)', file, safeName, mime, data.length, Date.now())
+  ctx.db.run(
+    'INSERT INTO media (file, name, mime, size, created_at, user_id) VALUES (?, ?, ?, ?, ?, ?)',
+    file, safeName, mime, data.length, Date.now(), viewer?.id ?? null,
+  )
   return { url: `/media/${file}`, kind, alt: '', name: safeName }
+}
+
+/** 요청한 사용자가 올린 파일인지. 다른 사용자가 올린 파일은 내 글에 붙일 수 없다(요청 밖에서는 늘 true). */
+export function canUseMedia(ctx: Ctx, url: string): boolean {
+  const viewer = currentViewer()
+  if (!viewer) return true
+  const file = url.replace(/^\/media\//, '')
+  return ctx.db.value<number>('SELECT user_id FROM media WHERE file = ?', file) === viewer.id
 }
 
 export async function saveUpload(ctx: Ctx, file: File): Promise<MediaItem> {

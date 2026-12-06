@@ -70,7 +70,7 @@ export function requestPasswordReset(ctx: Ctx, email: string, meta: { ip?: strin
 }
 
 async function deliver(ctx: Ctx, email: string, meta: { ip?: string }): Promise<void> {
-  const user = ctx.db.get<{ id: number; name: string; email: string }>('SELECT id, name, email FROM users WHERE email = ?', email)
+  const user = ctx.db.get<{ id: number; name: string; email: string }>('SELECT id, name, email FROM users WHERE email = ? AND disabled_at IS NULL', email)
   if (!user) return
   const temp = makeTempPassword()
   const now = Date.now()

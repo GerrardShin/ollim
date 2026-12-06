@@ -170,6 +170,37 @@
   gap: 10px;
 }
 
+/* 관리자: 사용자 목록 */
+.admin-users {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.admin-user {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 12px;
+  padding: 12px 0;
+  border-top: 1px solid var(--border);
+}
+
+.admin-user:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.admin-user > .grow {
+  min-width: 0;
+}
+
+.admin-user.off {
+  opacity: 0.72;
+}
+
 @media (max-width: 1000px) {
   .st-layout {
     grid-template-columns: minmax(0, 1fr);

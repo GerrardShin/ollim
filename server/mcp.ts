@@ -1,14 +1,37 @@
 // MCP 서버. 같은 도구 목록을 두 가지 방식으로 연다.
-// - stdio: Claude Desktop 같은 앱이 이 PC에서 프로세스를 직접 띄운다(server/mcp-stdio.ts).
+// - stdio: Claude Desktop 같은 앱이 이 PC에서 프로세스를 직접 띄운다(server/mcp-stdio.ts). 이 PC의 관리자로 동작한다.
 // - Streamable HTTP: 웹 서버의 /mcp 주소. API 키(Bearer)로 인증하고, 요청마다 새 서버를 만드는 무상태 방식이다.
+// 도구는 API 키를 만든 사용자(caller.viewer)로 실행한다. 그 사용자의 브랜드와 데이터만 보이고 바꿀 수 있다.
 
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js'
 import { z } from 'zod'
 import type { Caller } from './auth.ts'
-import { AppError } from './domain.ts'
+import { AppError, getAccount, getBrand, getCompetitor } from './domain.ts'
 import type { Ctx } from './domain.ts'
+import { inboxItem } from './inbox.ts'
+import { getPlanned } from './planner.ts'
+import { reportBrandId } from './reports.ts'
 import { SERVER_INSTRUCTIONS, TOOLS } from './tools.ts'
+import { runAs } from './viewer.ts'
+
+/**
+ * 도구 인수로 들어온 ID가 요청한 사용자의 것인지 도구를 실행하기 전에 확인한다.
+ * 도구마다 따로 확인하지만, 빠뜨려도 다른 사용자의 데이터에 닿지 않도록 한 번 더 막는다(남의 것은 '없음'으로 답한다).
+ */
+function guardArgs(ctx: Ctx, args: Record<string, unknown>) {
+  const ids = (key: string): number[] => {
+    const value = args[key]
+    if (typeof value === 'number') return [value]
+    return Array.isArray(value) ? value.filter((item): item is number => typeof item === 'number') : []
+  }
+  for (const id of ids('brand_id')) getBrand(ctx, id)
+  for (const id of [...ids('account_id'), ...ids('account_ids')]) getAccount(ctx, id)
+  for (const id of ids('post_id')) getPlanned(ctx, id)
+  for (const id of [...ids('item_id'), ...ids('item_ids')]) inboxItem(ctx, id)
+  for (const id of ids('competitor_id')) getCompetitor(ctx, id)
+  for (const id of ids('report_id')) reportBrandId(ctx, id)
+}
 
 export function createMcpServer(ctx: Ctx, caller: Caller): McpServer {
   const server = new McpServer({ name: 'ollim', title: '올림', version: ctx.version }, { instructions: SERVER_INSTRUCTIONS })
@@ -21,7 +44,10 @@ export function createMcpServer(ctx: Ctx, caller: Caller): McpServer {
       { title: def.title, description: def.description, inputSchema: def.input, annotations: { title: def.title, ...def.annotations } },
       async (args: Record<string, unknown>) => {
         try {
-          const result = await def.run(ctx, args as never, caller)
+          const result = await runAs(caller.viewer, async () => {
+            guardArgs(ctx, args)
+            return def.run(ctx, args as never, caller)
+          })
           return { content: [{ type: 'text' as const, text: JSON.stringify(result, null, 2) }] }
         } catch (error) {
           const message = error instanceof AppError ? error.message : `처리 중 오류가 났습니다: ${(error as Error).message}`

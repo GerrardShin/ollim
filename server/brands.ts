@@ -2,6 +2,8 @@ import { AppError, getBrand, logActivity, toBrand } from './domain.ts'
 import type { BrandRow, Ctx } from './domain.ts'
 import { isValidTimeZone } from './time.ts'
 import type { Brand, BrandInput } from './types.ts'
+import { memberLimits } from './users.ts'
+import type { Viewer } from './viewer.ts'
 
 function clean(input: Partial<BrandInput>, base?: BrandRow): BrandInput {
   const name = (input.name ?? base?.name ?? '').trim()
@@ -19,13 +21,21 @@ function clean(input: Partial<BrandInput>, base?: BrandRow): BrandInput {
   }
 }
 
-export function createBrand(ctx: Ctx, input: Partial<BrandInput>, actor: string): Brand {
+/** owner의 브랜드를 만든다. 일반 사용자는 관리자가 정한 수까지만 만들 수 있다. */
+export function createBrand(ctx: Ctx, input: Partial<BrandInput>, owner: Viewer): Brand {
   const data = clean(input)
-  const id = ctx.db.run(
-    'INSERT INTO brands (name, color, timezone, description, voice, created_at) VALUES (?, ?, ?, ?, ?, ?)',
-    data.name, data.color, data.timezone, data.description, data.voice, Date.now(),
-  ).lastId
-  logActivity(ctx, actor, '브랜드 만들기', data.name, id)
+  const id = ctx.db.tx(() => {
+    if (owner.role !== 'admin') {
+      const limit = memberLimits(ctx).brand_limit
+      const count = ctx.db.value<number>('SELECT COUNT(*) FROM brands WHERE owner_id = ?', owner.id) ?? 0
+      if (count >= limit) throw new AppError(409, `브랜드는 ${limit}개까지 만들 수 있습니다. 쓰지 않는 브랜드를 지운 뒤 만들어 주세요.`)
+    }
+    return ctx.db.run(
+      'INSERT INTO brands (name, color, timezone, description, voice, created_at, owner_id) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      data.name, data.color, data.timezone, data.description, data.voice, Date.now(), owner.id,
+    ).lastId
+  })
+  logActivity(ctx, owner.name, '브랜드 만들기', data.name, id, owner.id)
   return toBrand(ctx, getBrand(ctx, id))
 }
 
@@ -41,7 +51,8 @@ export function updateBrand(ctx: Ctx, id: number, input: Partial<BrandInput>, ac
 
 export function deleteBrand(ctx: Ctx, id: number, actor: string) {
   const brand = getBrand(ctx, id)
-  const count = ctx.db.value<number>('SELECT COUNT(*) FROM brands') ?? 0
+  // 내 브랜드가 하나만 남으면 지우지 않는다(브랜드가 없으면 화면이 첫 브랜드 만들기로 돌아간다).
+  const count = ctx.db.value<number>('SELECT COUNT(*) FROM brands WHERE owner_id = ?', brand.owner_id) ?? 0
   if (count <= 1) throw new AppError(409, '브랜드가 하나뿐이라 지울 수 없습니다. 새 브랜드를 먼저 만들어 주세요.')
   ctx.db.run('DELETE FROM brands WHERE id = ?', id)
   logActivity(ctx, actor, '브랜드 삭제', brand.name, null)

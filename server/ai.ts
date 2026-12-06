@@ -1,6 +1,8 @@
 // 올림 화면 안의 AI 기능: 문구 초안·다듬기, 성과 인사이트, 답장 초안, 리포트 요약.
 // AI 제공자는 Claude(Anthropic)와 Grok(xAI) 중에서 고른다. 모두 요청 한 번으로 끝나는 작업이라
 // 각 회사의 API를 직접 부른다(여러 단계를 스스로 하는 일은 MCP로 연결한 AI 비서 쪽이 맡는다).
+// 제공자·모델·API 키는 사용자마다 따로 둔다(user_settings). 자기 키를 넣지 않은 사용자는 AI 기능을 쓸 수 없다.
+// 환경 변수(ANTHROPIC_API_KEY 등)는 이 PC를 운영하는 관리자의 것이라 관리자에게만 적용한다.
 // - Claude: Messages API + 구조화된 출력(betaZodOutputFormat). 안전 분류기가 거절하면 서버 쪽 폴백.
 // - Grok: Responses API(POST https://api.x.ai/v1/responses) + text.format json_schema(strict).
 //   store: false로 보내 요청·응답이 xAI 쪽에 보관되지 않게 하고, 받은 JSON은 같은 zod 스키마로 다시 검사한다.
@@ -14,6 +16,8 @@ import type { BrandRow, Ctx } from './domain.ts'
 import { inboxItem } from './inbox.ts'
 import { NETWORKS, POST_KIND_LABELS, countChars } from './networks.ts'
 import { WEEKDAYS_KO } from './time.ts'
+import { currentViewer } from './viewer.ts'
+import type { Viewer } from './viewer.ts'
 import type {
   AiModelOption, AiProvider, AiProviderStatus, AiStatus, ComposeRequest, ComposeResult, ImproveRequest, Insight, InsightResult, Range, ReportData,
 } from './types.ts'
@@ -25,7 +29,7 @@ interface ProviderSpec {
   vendor: string
   /** 키를 줄 수 있는 환경 변수 */
   keyEnv: string
-  /** 화면에서 넣은 키를 암호화해 두는 settings 키 */
+  /** 화면에서 넣은 키를 암호화해 두는 user_settings 키 */
   keySetting: string
   /** 모델을 고정하는 환경 변수(있으면 화면에서 못 바꾼다) */
   modelEnv: string
@@ -71,40 +75,41 @@ export const AI_PROVIDERS: Record<AiProvider, ProviderSpec> = {
 export const AI_PROVIDER_IDS = ['claude', 'grok'] as const satisfies readonly AiProvider[]
 const PROVIDER_SETTING = 'ai_provider'
 const isProvider = (value: unknown): value is AiProvider => typeof value === 'string' && value in AI_PROVIDERS
-const envValue = (name: string) => process.env[name]?.trim() || ''
+/** 환경 변수 값. 이 PC를 운영하는 관리자에게만 적용한다(일반 사용자는 자기 키를 넣어야 한다). */
+const envValue = (user: Viewer, name: string) => (user.role === 'admin' ? process.env[name]?.trim() || '' : '')
 
 /** 저장한 키를 읽는다. 키가 없거나 암호화 열쇠가 바뀌어 풀 수 없으면 null */
-function storedKey(ctx: Ctx, provider: AiProvider): string | null {
-  const blob = ctx.db.setting(AI_PROVIDERS[provider].keySetting)
+function storedKey(ctx: Ctx, user: Viewer, provider: AiProvider): string | null {
+  const blob = ctx.db.userSetting(user.id, AI_PROVIDERS[provider].keySetting)
   return blob ? ctx.secrets.decryptJson<string>(blob) : null
 }
 
-function modelOf(ctx: Ctx, provider: AiProvider): { model: string; label: string; locked: boolean } {
+function modelOf(ctx: Ctx, user: Viewer, provider: AiProvider): { model: string; label: string; locked: boolean } {
   const spec = AI_PROVIDERS[provider]
   const labelOf = (id: string) => spec.models.find((m) => m.id === id)?.label ?? id
-  const fromEnv = envValue(spec.modelEnv)
+  const fromEnv = envValue(user, spec.modelEnv)
   if (fromEnv) return { model: fromEnv, label: labelOf(fromEnv), locked: true }
-  const saved = ctx.db.setting(spec.modelSetting)
+  const saved = ctx.db.userSetting(user.id, spec.modelSetting)
   const model = saved && spec.models.some((m) => m.id === saved) ? saved : spec.models[0].id
   return { model, label: labelOf(model), locked: false }
 }
 
 /** 지금 쓰는 제공자. 환경 변수 → 화면에서 고른 값 → 키가 있는 쪽(둘 다 있거나 없으면 Claude) 순서로 정한다. */
-export function activeProvider(ctx: Ctx): { provider: AiProvider; locked: boolean } {
-  const fromEnv = envValue('OLLIM_AI_PROVIDER').toLowerCase()
+export function activeProvider(ctx: Ctx, user: Viewer): { provider: AiProvider; locked: boolean } {
+  const fromEnv = envValue(user, 'OLLIM_AI_PROVIDER').toLowerCase()
   if (isProvider(fromEnv)) return { provider: fromEnv, locked: true }
-  const saved = ctx.db.setting(PROVIDER_SETTING)
+  const saved = ctx.db.userSetting(user.id, PROVIDER_SETTING)
   if (isProvider(saved)) return { provider: saved, locked: false }
-  const has = (p: AiProvider) => !!envValue(AI_PROVIDERS[p].keyEnv) || !!ctx.db.setting(AI_PROVIDERS[p].keySetting)
+  const has = (p: AiProvider) => !!envValue(user, AI_PROVIDERS[p].keyEnv) || !!ctx.db.userSetting(user.id, AI_PROVIDERS[p].keySetting)
   return { provider: !has('claude') && has('grok') ? 'grok' : 'claude', locked: false }
 }
 
-function providerStatus(ctx: Ctx, provider: AiProvider): AiProviderStatus {
+function providerStatus(ctx: Ctx, user: Viewer, provider: AiProvider): AiProviderStatus {
   const spec = AI_PROVIDERS[provider]
-  const fromEnv = !!envValue(spec.keyEnv)
-  const stored = !fromEnv && !!ctx.db.setting(spec.keySetting)
-  const unreadable = stored && storedKey(ctx, provider) === null
-  const model = modelOf(ctx, provider)
+  const fromEnv = !!envValue(user, spec.keyEnv)
+  const stored = !fromEnv && !!ctx.db.userSetting(user.id, spec.keySetting)
+  const unreadable = stored && storedKey(ctx, user, provider) === null
+  const model = modelOf(ctx, user, provider)
   return {
     id: provider,
     label: spec.label,
@@ -122,9 +127,12 @@ function providerStatus(ctx: Ctx, provider: AiProvider): AiProviderStatus {
   }
 }
 
-export function aiStatus(ctx: Ctx): AiStatus {
-  const { provider, locked } = activeProvider(ctx)
-  const providers = AI_PROVIDER_IDS.map((id) => providerStatus(ctx, id))
+/** 그 사용자의 AI 상태. 로그인하지 않았으면 쓸 수 없는 상태로 돌려준다. */
+export function aiStatus(ctx: Ctx, user: Viewer | null): AiStatus {
+  // 로그인 전에는 키가 하나도 없는 사용자처럼 보여 준다(누구의 설정도 드러내지 않는다).
+  const who: Viewer = user ?? { id: 0, name: '', role: 'member' }
+  const { provider, locked } = activeProvider(ctx, who)
+  const providers = AI_PROVIDER_IDS.map((id) => providerStatus(ctx, who, id))
   const current = providers.find((p) => p.id === provider)!
   return {
     available: current.available,
@@ -138,13 +146,21 @@ export function aiStatus(ctx: Ctx): AiStatus {
   }
 }
 
-/** 활동 기록에 남길 이름. 예: 'AI · Grok 4.7' */
-function aiActor(ctx: Ctx): string {
-  const { provider } = activeProvider(ctx)
-  return `AI · ${modelOf(ctx, provider).label}`
+/** AI를 부르는 사용자(요청한 사용자). 요청 밖에서는 부르지 않는다. */
+function aiUser(): Viewer {
+  const viewer = currentViewer()
+  if (!viewer) throw new AppError(401, '로그인이 필요합니다.')
+  return viewer
 }
 
-export function saveAiKey(ctx: Ctx, provider: AiProvider, key: string) {
+/** 활동 기록에 남길 이름. 예: 'AI · Grok 4.7' */
+function aiActor(ctx: Ctx): string {
+  const user = aiUser()
+  const { provider } = activeProvider(ctx, user)
+  return `AI · ${modelOf(ctx, user, provider).label}`
+}
+
+export function saveAiKey(ctx: Ctx, user: Viewer, provider: AiProvider, key: string) {
   const spec = AI_PROVIDERS[provider]
   const clean = key.trim()
   if (!spec.keyPattern.test(clean)) {
@@ -152,37 +168,37 @@ export function saveAiKey(ctx: Ctx, provider: AiProvider, key: string) {
       ? 'Claude API 키는 sk-ant- 로 시작합니다. 키를 다시 확인해 주세요.'
       : 'xAI API 키를 확인해 주세요. 보통 xai- 로 시작하고, 앞뒤 공백 없이 그대로 붙여 넣어야 합니다.')
   }
-  ctx.db.setSetting(spec.keySetting, ctx.secrets.encryptJson(clean))
+  ctx.db.setUserSetting(user.id, spec.keySetting, ctx.secrets.encryptJson(clean))
 }
 
-export function removeAiKey(ctx: Ctx, provider: AiProvider) {
-  ctx.db.setSetting(AI_PROVIDERS[provider].keySetting, null)
+export function removeAiKey(ctx: Ctx, user: Viewer, provider: AiProvider) {
+  ctx.db.setUserSetting(user.id, AI_PROVIDERS[provider].keySetting, null)
 }
 
 /** 쓸 제공자와 그 제공자의 모델을 고른다. */
-export function saveAiChoice(ctx: Ctx, input: { provider: AiProvider; model?: string }) {
-  const active = activeProvider(ctx)
+export function saveAiChoice(ctx: Ctx, user: Viewer, input: { provider: AiProvider; model?: string }) {
+  const active = activeProvider(ctx, user)
   if (active.locked && input.provider !== active.provider) {
     throw new AppError(409, `환경 변수 OLLIM_AI_PROVIDER로 ${AI_PROVIDERS[active.provider].label}를 쓰도록 정해 두어 화면에서 바꿀 수 없습니다.`)
   }
   const spec = AI_PROVIDERS[input.provider]
   if (input.model !== undefined) {
-    if (envValue(spec.modelEnv)) throw new AppError(409, `환경 변수 ${spec.modelEnv}로 모델을 정해 두어 화면에서 바꿀 수 없습니다.`)
+    if (envValue(user, spec.modelEnv)) throw new AppError(409, `환경 변수 ${spec.modelEnv}로 모델을 정해 두어 화면에서 바꿀 수 없습니다.`)
     if (!spec.models.some((m) => m.id === input.model)) throw new AppError(400, `${spec.label}에서 고를 수 없는 모델입니다.`)
   }
   ctx.db.tx(() => {
-    if (input.model !== undefined) ctx.db.setSetting(spec.modelSetting, input.model)
-    ctx.db.setSetting(PROVIDER_SETTING, input.provider)
+    if (input.model !== undefined) ctx.db.setUserSetting(user.id, spec.modelSetting, input.model)
+    ctx.db.setUserSetting(user.id, PROVIDER_SETTING, input.provider)
   })
 }
 
-function apiKey(ctx: Ctx, provider: AiProvider): string {
+function apiKey(ctx: Ctx, user: Viewer, provider: AiProvider): string {
   const spec = AI_PROVIDERS[provider]
-  const key = envValue(spec.keyEnv) || storedKey(ctx, provider)
+  const key = envValue(user, spec.keyEnv) || storedKey(ctx, user, provider)
   if (key) return key
-  throw new AppError(400, ctx.db.setting(spec.keySetting)
+  throw new AppError(400, ctx.db.userSetting(user.id, spec.keySetting)
     ? `저장한 ${spec.label} API 키를 풀 수 없습니다(암호화 열쇠가 바뀌었을 수 있습니다). AI · MCP 화면에서 키를 다시 넣어 주세요.`
-    : `${spec.label} API 키가 없습니다. AI · MCP 화면에서 키를 넣어 주세요.`)
+    : `AI 기능을 쓰려면 내 ${spec.label} API 키가 필요합니다. AI · MCP 화면에서 키를 넣어 주세요.`)
 }
 
 interface AskOptions<S extends z.ZodType> {
@@ -193,21 +209,28 @@ interface AskOptions<S extends z.ZodType> {
   maxTokens?: number
 }
 
-/** 구조화된 답(JSON)을 받는 한 번의 요청. 지금 고른 제공자로 보낸다. */
+/** 구조화된 답(JSON)을 받는 한 번의 요청. 요청한 사용자가 고른 제공자와 그 사람의 키로 보낸다. */
 async function ask<S extends z.ZodType>(ctx: Ctx, options: AskOptions<S>): Promise<z.infer<S>> {
-  const { provider } = activeProvider(ctx)
-  const { model } = modelOf(ctx, provider)
-  return provider === 'grok' ? askGrok(ctx, model, options) : askClaude(ctx, model, options)
+  const user = aiUser()
+  const { provider } = activeProvider(ctx, user)
+  const { model } = modelOf(ctx, user, provider)
+  const key = apiKey(ctx, user, provider)
+  return provider === 'grok' ? askGrok(key, model, options) : askClaude(key, model, options)
 }
 
 // ───────────── Claude ─────────────
 
-let cached: { key: string; client: Anthropic } | null = null
+/** 키마다 클라이언트를 하나씩 다시 쓴다(사용자가 여럿이라 몇 개만 기억한다). */
+const clients = new Map<string, Anthropic>()
 
-function claudeClient(ctx: Ctx): Anthropic {
-  const key = apiKey(ctx, 'claude')
-  if (cached?.key !== key) cached = { key, client: new Anthropic({ apiKey: key, maxRetries: 2, timeout: 180_000 }) }
-  return cached.client
+function claudeClient(key: string): Anthropic {
+  let client = clients.get(key)
+  if (!client) {
+    if (clients.size >= 20) clients.delete(clients.keys().next().value!)
+    client = new Anthropic({ apiKey: key, maxRetries: 2, timeout: 180_000 })
+    clients.set(key, client)
+  }
+  return client
 }
 
 function explainClaude(error: unknown, model: string): AppError {
@@ -223,10 +246,10 @@ function explainClaude(error: unknown, model: string): AppError {
 }
 
 /** 안전 분류기가 거절하면 서버 쪽에서 다른 모델로 이어 받도록 폴백(fallbacks: 'default')을 켜 둔다. */
-async function askClaude<S extends z.ZodType>(ctx: Ctx, model: string, options: AskOptions<S>): Promise<z.infer<S>> {
+async function askClaude<S extends z.ZodType>(key: string, model: string, options: AskOptions<S>): Promise<z.infer<S>> {
   let response
   try {
-    response = await claudeClient(ctx).beta.messages.parse({
+    response = await claudeClient(key).beta.messages.parse({
       model,
       max_tokens: options.maxTokens ?? 8000,
       betas: ['server-side-fallback-2026-07-01'],
@@ -279,8 +302,7 @@ function explainGrok(status: number, data: XaiResponse | null, model: string): A
   return new AppError(502, `xAI API 오류(${status}): ${detail}`)
 }
 
-async function askGrok<S extends z.ZodType>(ctx: Ctx, model: string, options: AskOptions<S>): Promise<z.infer<S>> {
-  const key = apiKey(ctx, 'grok')
+async function askGrok<S extends z.ZodType>(key: string, model: string, options: AskOptions<S>): Promise<z.infer<S>> {
   const schema = z.toJSONSchema(options.schema) as Record<string, unknown>
   delete schema.$schema
   const body = JSON.stringify({

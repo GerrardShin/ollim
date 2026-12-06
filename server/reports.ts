@@ -2,7 +2,7 @@
 
 import { reportSummary } from './ai.ts'
 import { accountAnalytics, brandOverviewCore, listPosts } from './analytics.ts'
-import { AppError, accountOfBrand, getBrand, hasMetrics, logActivity, metricAccounts, parseJson } from './domain.ts'
+import { AppError, accountOfBrand, canSeeBrand, getBrand, hasMetrics, logActivity, metricAccounts, parseJson } from './domain.ts'
 import type { Ctx } from './domain.ts'
 import { daysBetween, isDateStr } from './time.ts'
 import type { Insight, ReportData, ReportInput, ReportSummary } from './types.ts'
@@ -72,23 +72,26 @@ export function listReports(ctx: Ctx, brandId: number): ReportSummary[] {
   return ctx.db.all<ReportRow>('SELECT * FROM reports WHERE brand_id = ? ORDER BY created_at DESC', brandId).map(toSummary)
 }
 
-export function getReport(ctx: Ctx, id: number): ReportData {
+/** 다른 사용자의 브랜드 리포트는 없는 것으로 답한다. */
+function reportRow(ctx: Ctx, id: number): ReportRow {
   const row = ctx.db.get<ReportRow>('SELECT * FROM reports WHERE id = ?', id)
-  if (!row) throw new AppError(404, `리포트(${id})를 찾을 수 없습니다.`)
+  if (!row || !canSeeBrand(ctx, row.brand_id)) throw new AppError(404, `리포트(${id})를 찾을 수 없습니다.`)
+  return row
+}
+
+export function getReport(ctx: Ctx, id: number): ReportData {
+  const row = reportRow(ctx, id)
   const data = parseJson<Omit<ReportData, 'report'>>(row.data, null as unknown as Omit<ReportData, 'report'>)
   if (!data) throw new AppError(500, '리포트 데이터가 손상되었습니다.')
   return { report: toSummary(row), ...data }
 }
 
 export function deleteReport(ctx: Ctx, id: number, actor: string) {
-  const row = ctx.db.get<ReportRow>('SELECT * FROM reports WHERE id = ?', id)
-  if (!row) throw new AppError(404, `리포트(${id})를 찾을 수 없습니다.`)
+  const row = reportRow(ctx, id)
   ctx.db.run('DELETE FROM reports WHERE id = ?', id)
   logActivity(ctx, actor, '리포트 삭제', row.title, row.brand_id)
 }
 
 export function reportBrandId(ctx: Ctx, id: number): number {
-  const brandId = ctx.db.value<number>('SELECT brand_id FROM reports WHERE id = ?', id)
-  if (!brandId) throw new AppError(404, `리포트(${id})를 찾을 수 없습니다.`)
-  return brandId
+  return reportRow(ctx, id).brand_id
 }

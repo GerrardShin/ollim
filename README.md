@@ -93,8 +93,10 @@ the model on the **AI · MCP** page.
 | Claude (Anthropic) | `claude-opus-5-5` (change it with `OLLIM_AI_MODEL`) | `ANTHROPIC_API_KEY` or the page | Messages API with structured output. Server-side fallback (`fallbacks: "default"`) is on, so if the safety classifier declines a request another model picks it up. |
 | Grok (xAI) | `grok-4.7` (default) or `grok-4.3` (cheaper); `OLLIM_GROK_MODEL` fixes one | `XAI_API_KEY` or the page | Responses API (`https://api.x.ai/v1/responses`) with a strict JSON schema and `store: false`, so xAI does not keep the request. The answer is checked against the same schema again. |
 
+- Every user brings their own key. The provider, model and key are per user, and AI features stay off until you enter your own key. Nobody uses another user's key or the admin's.
 - Until you pick one, Ollim uses whichever provider has a key (Claude when both or neither do). `OLLIM_AI_PROVIDER=claude` or `grok` fixes the choice.
-- A key entered on the page is stored encrypted in this machine's data folder and is never shown again. Each provider bills you for what you use.
+- A key entered on the page is stored encrypted and is never shown again. Each provider bills the key's owner for what they use.
+- The environment variables (`ANTHROPIC_API_KEY`, `XAI_API_KEY`, `OLLIM_AI_PROVIDER`, `OLLIM_AI_MODEL`, `OLLIM_GROK_MODEL`) belong to whoever runs this machine, so they apply to admins only.
 - An AI feature sends only what that task needs (brand description, metric summary, post text, the comment being answered) to the provider you picked.
 
 #### MCP server
@@ -130,7 +132,10 @@ is needed. Append `"--demo"` to `args` for demo data, or `"--read-only"` to allo
 ```
 
 - The exact path and command can be copied from the **AI · MCP** page.
+- An API key belongs to the user who created it. Over MCP it sees and changes only that user's brands.
+- stdio runs as this machine's admin (the first admin), so only admins see its instructions.
 - With a read-only API key, write tools are not listed at all.
+- To use Ollim from your own Claude subscription, add it in Claude under **Customize > Connectors > Add custom connector**. Use your Ollim address followed by `/mcp`, choose **API key** with **Send as: Authorization: Bearer**, and paste an Ollim API key. A read-only key is a safe start.
 - Scheduled posts go out only while the web server (`start.cmd`) is running. Its scheduler checks every 30 seconds.
 
 ### Google sign-in
@@ -142,9 +147,22 @@ You can sign in to Ollim with a Google account, alongside email and password.
 3. Enter the client ID and secret in **Settings > My account > Google sign-in**. You can also enter them on the first-run setup page, or set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`.
 4. Click **Connect Google account**, or sign in with a Google account that has the same email as your Ollim account, to link the two.
 
-- Only existing Ollim users can sign in. An unknown Google account does not create a user (except when creating the first admin).
+- An unknown Google account can sign up only while the admin accepts sign-ups (see below). Otherwise only existing Ollim users can sign in.
 - The authorization code flow uses PKCE, a state bound to a browser cookie, and a nonce. The client secret is stored encrypted and never shown again.
 - An admin created with Google has no password. Create one in My account so you can still sign in if Google has problems.
+
+### Accounts and sign-up
+
+Ollim can be shared: people sign up with Google and each person manages their own brands.
+
+- **Roles**: the first account is an **admin**. Admins manage Ollim-wide settings (Google sign-in, sending mail, sign-up) and users. People who sign up are **members**. Both see only their own brands; an admin cannot open anyone else's posts, metrics, inbox or reports.
+- **Sign-up**: in **Settings > Users**, turn on sign-up and enter the operator name and contact email for the privacy policy (`/privacy`). Google sign-in must be set up. A new Google account then goes through a consent page: agreeing to the collection and use of personal information (privacy policy) and confirming they are 14 or older. Ollim stores which policy version they agreed to and when.
+- **Limits**: each member can make a set number of brands (default 3) and upload a set amount of photos and videos (default 500 MB). When the space is full, files no longer used by any post are removed first.
+- **Users list**: admins see name, email, sign-up date, last sign-in, number of brands and storage used. They can pause a member, which signs them out and blocks sign-in, API keys and scheduled posts, or delete one.
+- **Leaving**: members can delete their own account under **Settings > My account**. Their brands with everything in them, uploaded files, API keys and AI keys are removed, and their Bluesky sign-ins are revoked.
+- **AI**: members use AI features with their own API key only.
+
+When you upgrade, everything that existed before (brands, API keys, files, AI settings) becomes the first user's, who becomes an admin.
 
 ### Password reset by email
 
@@ -190,7 +208,7 @@ Ollim needs a computer that stays on: it keeps its own database and media and pu
 - If you use Google sign-in, add `https://ollim.example.com/api/auth/google/callback` as a redirect URI.
 - Never expose the demo server (port 4410), because its password is public. Ollim refuses to start demo mode with an outside `PUBLIC_URL`.
 - The site and scheduled posts stop while this PC is off or asleep.
-- For an extra lock you can put Cloudflare Access in front. Leave these paths open: `/l/*` and `/media/*` (smart link pages), `/mcp` (uses its own API key), and `/api/bluesky/oauth/client-metadata.json` and `/api/bluesky/oauth/jwks.json` (read by Bluesky).
+- For an extra lock you can put Cloudflare Access in front. Leave these paths open: `/l/*` and `/media/*` (smart link pages), `/privacy` (privacy policy), `/mcp` (uses its own API key), and `/api/bluesky/oauth/client-metadata.json` and `/api/bluesky/oauth/jwks.json` (read by Bluesky).
 
 ### Security
 
@@ -199,6 +217,7 @@ Ollim needs a computer that stays on: it keeps its own database and media and pu
 - Because of that, a backup of the data folder restores only on the same PC and Windows account. Anywhere else you reconnect social accounts and re-enter API keys. If you need to move between machines, set `OLLIM_SECRET` before saving any secrets.
 - State-changing requests need a header only the web app sends (blocks cross-site request forgery), and a Content Security Policy is set. Ten failed sign-ins lock sign-in for 15 minutes.
 - Media URLs received over MCP cannot point at the local network or this machine.
+- Every lookup of a brand, account, post, inbox item, report, competitor or file checks that it belongs to the signed-in user (or the API key's owner). Anything else answers "not found", in the web API and over MCP alike.
 - To open Ollim from other devices, use a Cloudflare Tunnel (above), or set `HOST=0.0.0.0` and `PUBLIC_URL` and run it behind an HTTPS reverse proxy with `COOKIE_SECURE=1`. Create the first admin on this machine first: Ollim refuses to start without one when it can be reached from outside. Demo mode has a public password, so it only runs when it cannot be reached from outside.
 
 ### Project layout
@@ -238,10 +257,10 @@ In real mode, Ollim also reads `.env` in the project folder (see `.env.example`)
 | `GOOGLE_CLIENT_ID` · `GOOGLE_CLIENT_SECRET` | OAuth client for Google sign-in (can also be set on the page) | none |
 | `SMTP_HOST` · `SMTP_PORT` · `SMTP_SECURITY` | Mail server for password reset emails (can also be set on the page). `SMTP_SECURITY` is `ssl` or `starttls` | none · 465 (`ssl`) or 587 (`starttls`) · `ssl` |
 | `SMTP_USER` · `SMTP_PASSWORD` · `SMTP_FROM` | Mail server sign-in and sender address | none · none · `SMTP_USER` |
-| `OLLIM_AI_PROVIDER` | In-app AI provider, `claude` or `grok` (fixes it; otherwise picked on the page) | none |
-| `ANTHROPIC_API_KEY` | Claude API key | none |
+| `OLLIM_AI_PROVIDER` | In-app AI provider, `claude` or `grok` (fixes it; otherwise picked on the page). Admins only | none |
+| `ANTHROPIC_API_KEY` | Claude API key. Admins only; members enter their own key | none |
 | `OLLIM_AI_MODEL` | Claude model | `claude-opus-5-5` |
-| `XAI_API_KEY` | xAI (Grok) API key | none |
+| `XAI_API_KEY` | xAI (Grok) API key. Admins only; members enter their own key | none |
 | `OLLIM_GROK_MODEL` | Grok model (fixes it; otherwise picked on the page) | `grok-4.7` |
 
 ### Development
@@ -340,8 +359,10 @@ Stack: Node.js 24 (TypeScript run directly, Hono, built-in `node:sqlite`) · Rea
 | Claude (Anthropic) | `claude-opus-5-5`(`OLLIM_AI_MODEL`로 바꿀 수 있음) | `ANTHROPIC_API_KEY` 또는 화면 | Messages API와 구조화된 출력. 안전 분류기가 요청을 거절하면 서버 쪽에서 다른 모델로 이어 받도록 폴백(`fallbacks: "default"`)을 켜 두었습니다. |
 | Grok (xAI) | `grok-4.7`(기본) 또는 `grok-4.3`(더 쌈). `OLLIM_GROK_MODEL`로 하나를 고정할 수 있음 | `XAI_API_KEY` 또는 화면 | Responses API(`https://api.x.ai/v1/responses`)에 엄격한(strict) JSON 스키마를 붙이고 `store: false`로 보내 xAI 쪽에 요청이 보관되지 않게 합니다. 받은 답은 같은 스키마로 한 번 더 검사합니다. |
 
+- 사용자마다 자기 키를 넣습니다. 제공자·모델·키는 사용자별이고, 자기 키를 넣기 전에는 AI 기능이 꺼져 있습니다. 다른 사용자나 관리자의 키를 빌려 쓰지 않습니다.
 - 고른 적이 없으면 키가 있는 쪽을 씁니다(둘 다 있거나 둘 다 없으면 Claude). `OLLIM_AI_PROVIDER=claude` 또는 `grok`으로 고정할 수 있습니다.
-- 화면에서 넣은 키는 이 PC의 데이터에 암호화해 저장하고 다시 보여 주지 않습니다. 사용한 만큼 각 회사에서 요금이 청구됩니다.
+- 화면에서 넣은 키는 암호화해 저장하고 다시 보여 주지 않습니다. 사용한 만큼 각 회사에서 키 주인에게 요금이 청구됩니다.
+- 환경 변수(`ANTHROPIC_API_KEY`, `XAI_API_KEY`, `OLLIM_AI_PROVIDER`, `OLLIM_AI_MODEL`, `OLLIM_GROK_MODEL`)는 이 PC를 운영하는 사람의 것이라 관리자에게만 적용합니다.
 - AI 기능을 쓸 때는 그 작업에 필요한 내용(브랜드 소개, 지표 요약, 글, 답장할 댓글)만 고른 AI 회사로 보냅니다.
 
 #### MCP 서버
@@ -374,7 +395,10 @@ claude mcp add --transport http ollim http://localhost:4400/mcp --header "Author
 ```
 
 - 정확한 경로와 명령은 웹 화면 **AI · MCP**에서 복사할 수 있습니다.
+- API 키는 만든 사용자의 것입니다. MCP로 부르면 그 사용자의 브랜드만 보고 바꿀 수 있습니다.
+- stdio는 이 PC의 관리자(첫 관리자)로 동작하므로 관리자에게만 안내가 보입니다.
 - 읽기 전용 API 키로 연결하면 쓰기 도구가 아예 보이지 않습니다.
+- 내 Claude 구독으로 올림을 쓰려면 Claude의 **사용자 지정 > 커넥터 > 사용자 지정 커넥터 추가**에서 올림 주소 뒤에 `/mcp`를 붙여 넣고, **API key**와 **Send as: Authorization: Bearer**를 고른 뒤 올림 API 키를 넣습니다. 처음에는 읽기 전용 키를 권합니다.
 - 예약한 글이 제때 올라가려면 웹 서버(`start.cmd`)가 켜져 있어야 합니다. 예약 게시는 웹 서버의 스케줄러가 30초마다 확인합니다.
 
 ### Google 로그인
@@ -386,9 +410,22 @@ claude mcp add --transport http ollim http://localhost:4400/mcp --header "Author
 3. 클라이언트 ID와 보안 비밀번호를 **설정 > 내 계정 > Google 로그인**에 넣습니다. 관리자가 없는 첫 설정 화면에서도 넣을 수 있고, 환경 변수 `GOOGLE_CLIENT_ID`·`GOOGLE_CLIENT_SECRET`로 줘도 됩니다.
 4. **Google 계정 연결**을 누르거나, 올림 계정과 같은 이메일의 Google 계정으로 로그인하면 두 계정이 묶입니다.
 
-- 이미 있는 올림 사용자만 들어올 수 있습니다. 모르는 Google 계정으로 로그인해도 사용자가 새로 생기지 않습니다(관리자가 아직 없을 때 첫 관리자를 만드는 경우만 예외).
+- 처음 보는 Google 계정은 관리자가 가입을 받는 동안에만 가입할 수 있습니다(아래 '가입과 사용자'). 그 밖에는 이미 있는 올림 사용자만 들어올 수 있습니다.
 - 승인 코드 흐름에 PKCE, 브라우저 쿠키에 묶은 state, nonce를 씁니다. 보안 비밀번호는 암호화해 저장하고 화면에 다시 보여 주지 않습니다.
 - Google 계정으로 만든 관리자는 비밀번호가 없습니다. 내 계정에서 비밀번호를 만들어 두면 Google 쪽에 문제가 생겨도 로그인할 수 있습니다.
+
+### 가입과 사용자
+
+올림을 여러 사람이 함께 쓸 수 있습니다. Google로 가입하고, 사람마다 자기 브랜드를 따로 관리합니다.
+
+- **역할**: 처음 만든 계정은 **관리자**입니다. 관리자는 올림 전체 설정(Google 로그인, 메일 보내기, 가입)과 사용자 관리를 맡습니다. 가입한 사람은 **사용자**입니다. 둘 다 자기 브랜드만 봅니다. 관리자도 다른 사람의 글·지표·인박스·리포트는 열 수 없습니다.
+- **가입**: **설정 > 사용자**에서 가입 받기를 켜고, 개인정보처리방침(`/privacy`)에 적을 운영자 이름과 문의 이메일을 넣습니다. Google 로그인도 설정돼 있어야 합니다. 처음 보는 Google 계정은 동의 화면에서 개인정보 수집·이용(개인정보처리방침)에 동의하고 만 14세 이상임을 확인해야 가입됩니다. 동의한 개인정보처리방침 판과 때를 남깁니다.
+- **한도**: 사용자 한 명이 만들 수 있는 브랜드 수(기본 3개)와 올릴 수 있는 사진·영상 용량(기본 500MB)을 정합니다. 용량이 차면 어느 글에도 쓰지 않는 파일부터 지운 뒤 다시 봅니다.
+- **사용자 목록**: 관리자는 이름·이메일·가입일·최근 로그인·브랜드 수·저장 용량만 봅니다. 사용자의 이용을 멈추거나(바로 로그아웃되고 로그인·API 키·예약 게시가 막힘) 지울 수 있습니다.
+- **탈퇴**: 사용자는 **설정 > 내 계정**에서 스스로 계정을 지울 수 있습니다. 브랜드와 그 안의 모든 데이터, 올린 파일, API 키와 AI 키를 지우고 Bluesky 로그인도 폐기합니다.
+- **AI**: 사용자는 자기 API 키로만 AI 기능을 씁니다.
+
+업데이트하면 그전에 있던 데이터(브랜드, API 키, 파일, AI 설정)는 모두 첫 사용자의 것이 되고, 그 사용자는 관리자가 됩니다.
 
 ### 메일로 비밀번호 초기화
 
@@ -434,7 +471,7 @@ claude mcp add --transport http ollim http://localhost:4400/mcp --header "Author
 - Google 로그인을 쓰면 리디렉션 URI에 `https://ollim.example.com/api/auth/google/callback`을 더합니다.
 - 체험 서버(포트 4410)는 비밀번호가 공개돼 있으니 절대 연결하지 마세요. 바깥 `PUBLIC_URL`이 있으면 올림이 체험 모드를 켜지 않습니다.
 - 이 PC가 꺼지거나 잠자기에 들어가면 사이트와 예약 게시도 멈춥니다.
-- 한 겹 더 잠그려면 앞에 Cloudflare Access를 둘 수 있습니다. 이때 `/l/*`와 `/media/*`(스마트 링크 페이지), `/mcp`(자체 API 키를 씀), `/api/bluesky/oauth/client-metadata.json`과 `/api/bluesky/oauth/jwks.json`(Bluesky가 읽어 감)은 열어 둡니다.
+- 한 겹 더 잠그려면 앞에 Cloudflare Access를 둘 수 있습니다. 이때 `/l/*`와 `/media/*`(스마트 링크 페이지), `/privacy`(개인정보처리방침), `/mcp`(자체 API 키를 씀), `/api/bluesky/oauth/client-metadata.json`과 `/api/bluesky/oauth/jwks.json`(Bluesky가 읽어 감)은 열어 둡니다.
 
 ### 보안
 
@@ -443,6 +480,7 @@ claude mcp add --transport http ollim http://localhost:4400/mcp --header "Author
 - 그래서 데이터 폴더 백업은 같은 PC의 같은 Windows 계정에서만 그대로 되살아납니다. 다른 곳에서는 소셜 계정을 다시 연결하고 API 키를 다시 넣어야 합니다. 여러 PC를 오가야 하면 비밀값을 넣기 전에 `OLLIM_SECRET`을 정해 두세요.
 - 상태를 바꾸는 요청은 화면만 붙이는 헤더가 있어야 하고(다른 사이트의 위조 요청 차단), 보안 헤더(CSP)를 겁니다. 로그인은 실패 10번이면 15분 막힙니다.
 - MCP가 받은 외부 미디어 주소는 내부망·이 PC 주소로 가지 못하게 막습니다.
+- 브랜드·계정·게시물·인박스·리포트·경쟁사·파일을 꺼낼 때마다 로그인한 사용자(또는 API 키 주인)의 것인지 확인합니다. 아니면 웹 API와 MCP 모두 '없음'으로 답합니다.
 - 다른 기기에서 열려면 Cloudflare Tunnel(위)을 쓰거나, `HOST=0.0.0.0`과 `PUBLIC_URL`을 정하고 HTTPS 리버스 프록시 뒤에서 `COOKIE_SECURE=1`로 실행하세요. 첫 관리자 계정은 이 PC에서 먼저 만들어야 합니다. 바깥에서 들어올 수 있는데 관리자가 없으면 올림이 켜지지 않습니다. 체험 모드는 비밀번호가 공개돼 있어 바깥에서 들어올 수 없을 때만 켜집니다.
 
 ### 폴더 구조
@@ -482,10 +520,10 @@ data/             app.db, demo.db, media/, secret.key.dpapi 또는 secret.key (g
 | `GOOGLE_CLIENT_ID` · `GOOGLE_CLIENT_SECRET` | Google 로그인 OAuth 클라이언트(화면에서 넣어도 됨) | 없음 |
 | `SMTP_HOST` · `SMTP_PORT` · `SMTP_SECURITY` | 비밀번호 초기화 메일을 보낼 서버(화면에서 넣어도 됨). `SMTP_SECURITY`는 `ssl` 또는 `starttls` | 없음 · 465(`ssl`) 또는 587(`starttls`) · `ssl` |
 | `SMTP_USER` · `SMTP_PASSWORD` · `SMTP_FROM` | 메일 서버 로그인과 보내는 사람 주소 | 없음 · 없음 · `SMTP_USER` |
-| `OLLIM_AI_PROVIDER` | 앱 안의 AI, `claude` 또는 `grok`(정하면 고정, 없으면 화면에서 고름) | 없음 |
-| `ANTHROPIC_API_KEY` | Claude API 키 | 없음 |
+| `OLLIM_AI_PROVIDER` | 앱 안의 AI, `claude` 또는 `grok`(정하면 고정, 없으면 화면에서 고름). 관리자에게만 적용 | 없음 |
+| `ANTHROPIC_API_KEY` | Claude API 키. 관리자에게만 적용(사용자는 자기 키를 넣음) | 없음 |
 | `OLLIM_AI_MODEL` | Claude 모델 | `claude-opus-5-5` |
-| `XAI_API_KEY` | xAI(Grok) API 키 | 없음 |
+| `XAI_API_KEY` | xAI(Grok) API 키. 관리자에게만 적용(사용자는 자기 키를 넣음) | 없음 |
 | `OLLIM_GROK_MODEL` | Grok 모델(정하면 고정, 없으면 화면에서 고름) | `grok-4.7` |
 
 ### 개발

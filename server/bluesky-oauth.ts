@@ -301,7 +301,8 @@ export async function finishBlueskyOAuth(ctx: Ctx, params: URLSearchParams): Pro
   const did = session.did
   const flow = parseFlow(rawState)
   const userName = flow ? ctx.db.value<string>('SELECT name FROM users WHERE id = ?', flow.user) : undefined
-  if (!flow || userName === undefined || !ctx.db.get('SELECT 1 FROM brands WHERE id = ?', flow.brand)) {
+  // 시작한 사용자의 브랜드인지 다시 확인한다(그사이 브랜드나 사용자가 지워졌을 수 있다).
+  if (!flow || userName === undefined || !ctx.db.get('SELECT 1 FROM brands WHERE id = ? AND owner_id = ?', flow.brand, flow.user)) {
     await pruneBlueskySessions(ctx)
     return { ok: false, code: 'failed', brandId: null }
   }

@@ -16,6 +16,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { AppError, logActivity } from './domain.ts'
 import type { Ctx } from './domain.ts'
 import type { GoogleStatus, Me } from './types.ts'
+import { createPendingSignup, signupActive } from './users.ts'
 
 const AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth'
 const TOKEN_URL = 'https://oauth2.googleapis.com/token'
@@ -36,7 +37,7 @@ export const GOOGLE_PURPOSES: readonly GooglePurpose[] = ['login', 'setup', 'lin
 /** 화면이 ?google_error=코드 로 받아 사람이 읽을 문장으로 바꾼다(src/google.tsx). */
 export type GoogleErrorCode =
   | 'not_configured' | 'expired' | 'cancelled' | 'google' | 'network' | 'token' | 'unverified'
-  | 'no_user' | 'mismatch' | 'taken' | 'setup_done' | 'session'
+  | 'no_user' | 'mismatch' | 'taken' | 'setup_done' | 'session' | 'disabled'
 
 export class GoogleFlowError extends Error {
   readonly code: GoogleErrorCode
@@ -216,15 +217,19 @@ async function exchangeCode(ctx: Ctx, found: ClientConfig, code: string, flow: F
   return { sub: claims.sub, email: claims.email, name: typeof claims.name === 'string' ? claims.name.trim() : '' }
 }
 
+/** Google 로그인을 마친 결과. signup이면 처음 보는 계정이라 동의 화면에서 가입을 마쳐야 한다(token은 가입 대기 쿠키로 준다). */
+export type GoogleResult = { purpose: GooglePurpose; userId: number } | { purpose: 'signup'; token: string }
+
 /**
  * Google이 돌려보낸 요청을 마무리한다. 성공하면 로그인시킬(또는 연결을 마친) 사용자 번호를 돌려준다.
+ * 처음 보는 Google 계정이면, 가입을 받는 중일 때만 가입 대기를 만든다(아직 사용자를 만들지 않는다).
  * 실패하면 GoogleFlowError(화면에 보여 줄 코드와, 어느 화면으로 돌아갈지 정하는 목적)를 던진다.
  */
 export async function finishGoogle(
   ctx: Ctx,
   query: { state?: string; code?: string; error?: string },
   cookieState: string | undefined,
-): Promise<{ purpose: GooglePurpose; userId: number }> {
+): Promise<GoogleResult> {
   const state = query.state ?? ''
   const flow = state ? flows.get(state) : undefined
   if (state) flows.delete(state)
@@ -241,10 +246,13 @@ export async function finishGoogle(
       if (ctx.db.get('SELECT 1 FROM users LIMIT 1')) throw new GoogleFlowError('setup_done', 'setup')
       const name = (google.name || google.email.split('@')[0]).slice(0, 40)
       // 비밀번호 없이 만든다(pw_hash가 빈 값이면 비밀번호 로그인은 늘 실패한다). 나중에 내 계정에서 만들 수 있다.
-      return ctx.db.run(
-        'INSERT INTO users (email, name, pw_hash, created_at, google_sub, google_email) VALUES (?, ?, ?, ?, ?, ?)',
+      const id = ctx.db.run(
+        "INSERT INTO users (email, name, pw_hash, created_at, google_sub, google_email, role) VALUES (?, ?, ?, ?, ?, ?, 'admin')",
         google.email.toLowerCase(), name, '', Date.now(), google.sub, google.email,
       ).lastId
+      // 관리자를 만들기 전에 있던(주인이 없는) 브랜드는 첫 관리자의 것으로 한다.
+      ctx.db.run('UPDATE brands SET owner_id = ? WHERE owner_id IS NULL', id)
+      return id
     })
     logActivity(ctx, google.name || google.email, '관리자 계정 만들기(Google)', google.email)
     return { purpose: 'setup', userId }
@@ -259,13 +267,21 @@ export async function finishGoogle(
     return { purpose: 'link', userId: me.id }
   }
 
-  const linked = ctx.db.get<{ id: number }>('SELECT id FROM users WHERE google_sub = ?', google.sub)
+  const linked = ctx.db.get<{ id: number; disabled_at: number | null }>('SELECT id, disabled_at FROM users WHERE google_sub = ?', google.sub)
   if (linked) {
+    if (linked.disabled_at) throw new GoogleFlowError('disabled', 'login')
     ctx.db.run('UPDATE users SET google_email = ? WHERE id = ?', google.email, linked.id)
     return { purpose: 'login', userId: linked.id }
   }
-  const byEmail = ctx.db.get<{ id: number; name: string; google_sub: string | null }>('SELECT id, name, google_sub FROM users WHERE email = ?', google.email)
-  if (!byEmail) throw new GoogleFlowError('no_user', 'login')
+  const byEmail = ctx.db.get<{ id: number; name: string; google_sub: string | null; disabled_at: number | null }>(
+    'SELECT id, name, google_sub, disabled_at FROM users WHERE email = ?', google.email,
+  )
+  if (!byEmail) {
+    // 처음 보는 Google 계정: 가입을 받는 중이면 동의 화면으로 보낸다(Google이 확인한 이메일만 여기까지 온다).
+    if (signupActive(ctx, true)) return { purpose: 'signup', token: createPendingSignup(ctx, { sub: google.sub, email: google.email, name: google.name || google.email.split('@')[0] }) }
+    throw new GoogleFlowError('no_user', 'login')
+  }
+  if (byEmail.disabled_at) throw new GoogleFlowError('disabled', 'login')
   if (byEmail.google_sub) throw new GoogleFlowError('mismatch', 'login')
   ctx.db.run('UPDATE users SET google_sub = ?, google_email = ? WHERE id = ?', google.sub, google.email, byEmail.id)
   logActivity(ctx, byEmail.name, 'Google 계정 연결(첫 로그인)', google.email)

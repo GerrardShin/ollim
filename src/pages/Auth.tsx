@@ -9,7 +9,7 @@ import { Field } from '../ui.tsx'
 import { BRAND_COLORS, ColorPicker, TimeZoneSelect } from './Settings.tsx'
 import './Auth.css'
 
-// 로그인 전 화면(로그인, 비밀번호 초기화, 임시 비밀번호 뒤 새 비밀번호, 첫 관리자 만들기, 첫 브랜드 만들기).
+// 로그인 전 화면(로그인, Google 가입 동의, 비밀번호 초기화, 임시 비밀번호 뒤 새 비밀번호, 첫 관리자 만들기, 첫 브랜드 만들기).
 // 브랜드를 고르기 전에 쓰이므로 useBrand()를 쓰지 않는다.
 
 function AuthCard({ title, sub, children, foot }: { title: string; sub: ReactNode; children: ReactNode; foot?: ReactNode }) {
@@ -127,10 +127,92 @@ export function Login({ state }: { state: AppState }) {
         <>
           <div className="auth-or">또는</div>
           <GoogleButton purpose="login" className="auth-google">
-            Google로 로그인
+            {state.signup.open ? 'Google로 시작하기' : 'Google로 로그인'}
           </GoogleButton>
+          {state.signup.open && <p className="auth-note">처음이면 동의 화면을 거쳐 바로 가입됩니다.</p>}
         </>
       )}
+      {state.signup.open && (
+        <a className="auth-link" href="/privacy" target="_blank" rel="noopener noreferrer">
+          개인정보처리방침
+        </a>
+      )}
+    </AuthCard>
+  )
+}
+
+/** Google로 처음 들어온 사람이 개인정보 수집·이용과 만 14세 이상에 동의하고 가입을 마치는 화면 */
+export function SignUp({ state }: { state: AppState }) {
+  const pending = state.pending_signup!
+  const [name, setName] = useState(pending.name)
+  const [agreePrivacy, setAgreePrivacy] = useState(false)
+  const [agreeAge, setAgreeAge] = useState(false)
+  const { busy, error, setError, run } = useSubmit()
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault()
+    if (!name.trim()) return setError('이름을 적어 주세요.')
+    if (!agreePrivacy || !agreeAge) return setError('필수 항목에 모두 동의해야 가입할 수 있습니다.')
+    void run(() => request('POST', '/signup', { name: name.trim(), agree_privacy: true, agree_age: true }), '가입하지 못했습니다.')
+  }
+
+  return (
+    <AuthCard
+      title="올림 가입"
+      sub={`${pending.email} Google 계정으로 가입합니다.`}
+      foot={
+        <button type="button" className="btn btn-ghost btn-sm" onClick={() => void run(() => request('POST', '/signup/cancel'), '취소하지 못했습니다.')}>
+          가입하지 않고 돌아가기
+        </button>
+      }
+    >
+      <form className="auth-form" onSubmit={submit}>
+        <Field label="이름" htmlFor="signup-name" hint="화면과 활동 기록에 보이는 이름입니다.">
+          <input
+            id="signup-name"
+            className="input"
+            autoComplete="name"
+            required
+            maxLength={40}
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+          />
+        </Field>
+        <div className="signup-consent">
+          <strong className="small">개인정보 수집·이용 안내</strong>
+          <dl className="signup-facts">
+            <dt>수집 항목</dt>
+            <dd>Google 계정의 이메일·이름·고유 번호, 이용하며 넣는 정보(브랜드, 연결한 소셜 계정, 글·사진, AI API 키)</dd>
+            <dt>목적</dt>
+            <dd>회원 확인과 로그인, 소셜 계정 예약·게시·분석 기능 제공</dd>
+            <dt>보관 기간</dt>
+            <dd>탈퇴할 때까지. 탈퇴하면 바로 지웁니다.</dd>
+          </dl>
+          <p className="tiny muted">
+            동의하지 않을 수 있지만, 동의하지 않으면 가입할 수 없습니다. 자세한 내용은{' '}
+            <a href="/privacy" target="_blank" rel="noopener noreferrer">
+              개인정보처리방침
+            </a>
+            에 있습니다.
+          </p>
+        </div>
+        <label className="check signup-check">
+          <input type="checkbox" checked={agreePrivacy} onChange={(event) => setAgreePrivacy(event.target.checked)} />
+          <span>
+            <strong>[필수]</strong> 개인정보 수집·이용에 동의합니다.
+          </span>
+        </label>
+        <label className="check signup-check">
+          <input type="checkbox" checked={agreeAge} onChange={(event) => setAgreeAge(event.target.checked)} />
+          <span>
+            <strong>[필수]</strong> 만 14세 이상입니다.
+          </span>
+        </label>
+        {error && <p className="field-error auth-error" role="alert">{error}</p>}
+        <button className="btn btn-primary auth-submit" disabled={busy || !agreePrivacy || !agreeAge}>
+          <UserPlus size={16} /> {busy ? '가입하는 중…' : '동의하고 가입하기'}
+        </button>
+      </form>
     </AuthCard>
   )
 }

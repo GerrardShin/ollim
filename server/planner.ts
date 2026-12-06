@@ -2,9 +2,9 @@
 
 import { liveConnector, liveRef } from './connectors/index.ts'
 import { ConnectorError } from './connectors/types.ts'
-import { AppError, excerpt, getAccount, getBrand, isHttpUrl, logActivity, parseJson } from './domain.ts'
+import { AppError, canSeeBrand, excerpt, getAccount, getBrand, isHttpUrl, logActivity, parseJson } from './domain.ts'
 import type { AccountRow, Ctx } from './domain.ts'
-import { isLocalMediaUrl, loadForPublish, mediaSize } from './media.ts'
+import { canUseMedia, isLocalMediaUrl, loadForPublish, mediaSize } from './media.ts'
 import { NETWORKS, composedText, countChars, isManualNetwork, isNaverBlogPostUrl, splitTitleBody } from './networks.ts'
 import type { Network } from './networks.ts'
 import { demoPublish } from './simulate.ts'
@@ -84,7 +84,8 @@ function hydrate(ctx: Ctx, rows: PostDbRow[]): PlannedPost[] {
 
 function postRow(ctx: Ctx, id: number): PostDbRow {
   const row = ctx.db.get<PostDbRow>('SELECT * FROM posts WHERE id = ?', id)
-  if (!row) throw new AppError(404, `게시물(${id})을 찾을 수 없습니다.`)
+  // 다른 사용자의 브랜드 글은 없는 것으로 답한다.
+  if (!row || !canSeeBrand(ctx, row.brand_id)) throw new AppError(404, `게시물(${id})을 찾을 수 없습니다.`)
   return row
 }
 
@@ -125,6 +126,7 @@ export function listPlanned(ctx: Ctx, brandId: number, query: { from?: string; t
 
 /** 다가오는 예약. 직접 게시(네이버 블로그)를 기다리는 글은 사용자가 할 일이 남아 있어 시각과 상관없이 앞에 둔다. */
 export function upcomingPosts(ctx: Ctx, brandId: number, limit = 5): PlannedPost[] {
+  getBrand(ctx, brandId)
   return hydrate(ctx, ctx.db.all<PostDbRow>(
     `SELECT * FROM posts WHERE brand_id = ? AND (EXISTS (SELECT 1 FROM post_targets mt WHERE mt.post_id = posts.id AND mt.status = 'manual') OR (status IN ('scheduled','publishing') AND scheduled_at >= ?))
      ORDER BY EXISTS (SELECT 1 FROM post_targets mt WHERE mt.post_id = posts.id AND mt.status = 'manual') DESC, scheduled_at LIMIT ?`,
@@ -199,7 +201,9 @@ export async function validatePlanned(ctx: Ctx, brandId: number, raw: PlannedPos
   }
   if (input.link && !isHttpUrl(input.link)) error('링크는 http:// 또는 https:// 로 시작해야 합니다.')
   for (const item of input.media) {
-    if (item.url.startsWith('/media/') && (await mediaSize(ctx, item.url)) === null) error(`첨부 파일을 찾을 수 없습니다: ${item.name ?? item.url}`)
+    if (item.url.startsWith('/media/') && ((await mediaSize(ctx, item.url)) === null || !canUseMedia(ctx, item.url))) {
+      error(`첨부 파일을 찾을 수 없습니다: ${item.name ?? item.url}`)
+    }
   }
 
   const images = input.media.filter((m) => m.kind === 'image')
@@ -454,11 +458,13 @@ export function refreshPostStatus(ctx: Ctx, postId: number, actor = '예약 게�
 // ───────────── 직접 게시(네이버 블로그) ─────────────
 
 function manualTarget(ctx: Ctx, targetId: number): TargetDbRow & { mode: string } {
-  const target = ctx.db.get<TargetDbRow & { mode: string }>(
-    'SELECT t.*, a.network, a.handle, a.mode FROM post_targets t JOIN accounts a ON a.id = t.account_id WHERE t.id = ?',
+  const target = ctx.db.get<TargetDbRow & { mode: string; post_brand: number }>(
+    `SELECT t.*, a.network, a.handle, a.mode, p.brand_id AS post_brand
+     FROM post_targets t JOIN accounts a ON a.id = t.account_id JOIN posts p ON p.id = t.post_id WHERE t.id = ?`,
     targetId,
   )
-  if (!target) throw new AppError(404, `게시 대상(${targetId})을 찾을 수 없습니다.`)
+  // 상태를 바꾸기 전에 주인부터 확인한다(다른 사용자의 대상은 없는 것으로 답한다).
+  if (!target || !canSeeBrand(ctx, target.post_brand)) throw new AppError(404, `게시 대상(${targetId})을 찾을 수 없습니다.`)
   if (target.mode !== 'manual') throw new AppError(400, '직접 게시 계정(네이버 블로그)의 대상만 직접 게시 완료로 표시할 수 있습니다.')
   return target
 }
@@ -508,8 +514,14 @@ export function targetIdOf(ctx: Ctx, postId: number, accountId: number): number 
 }
 
 /** 스케줄러가 30초마다 부른다: 예약 시각이 된 글을 올리고, 실패한 글을 다시 시도한다. */
+/** 이용을 멈춘 사용자의 브랜드(그 브랜드의 예약 글은 올리지 않는다) */
+const DISABLED_BRANDS = 'SELECT b.id FROM brands b JOIN users u ON u.id = b.owner_id WHERE u.disabled_at IS NOT NULL'
+
 export async function processDue(ctx: Ctx, now = Date.now()): Promise<number> {
-  ctx.db.run("UPDATE posts SET status = 'publishing', updated_at = ? WHERE status = 'scheduled' AND scheduled_at <= ?", now, now)
+  ctx.db.run(
+    `UPDATE posts SET status = 'publishing', updated_at = ? WHERE status = 'scheduled' AND scheduled_at <= ? AND brand_id NOT IN (${DISABLED_BRANDS})`,
+    now, now,
+  )
   // 게시 도중 서버가 꺼져 '게시 중'에 멈춘 계정은 실제로 올라갔을 수도 있어 다시 올리지 않고 실패로 알린다.
   const stuck = ctx.db.all<{ id: number; post_id: number }>("SELECT id, post_id FROM post_targets WHERE status = 'publishing' AND next_attempt_at < ?", now)
   for (const target of stuck) {
@@ -522,6 +534,7 @@ export async function processDue(ctx: Ctx, now = Date.now()): Promise<number> {
   const due = ctx.db.all<{ id: number }>(
     `SELECT t.id FROM post_targets t JOIN posts p ON p.id = t.post_id
      WHERE p.status = 'publishing' AND t.status = 'pending' AND (t.next_attempt_at IS NULL OR t.next_attempt_at <= ?)
+       AND p.brand_id NOT IN (${DISABLED_BRANDS})
      ORDER BY p.scheduled_at LIMIT 20`,
     now,
   )

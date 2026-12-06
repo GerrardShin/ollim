@@ -66,7 +66,7 @@ function AiModelCard() {
           <h3 className="card-title row">
             <Sparkles size={17} /> 앱 안의 AI
           </h3>
-          <p className="card-sub">올림 화면 안에서 쓰는 AI 기능입니다. Claude와 Grok 중에서 고를 수 있습니다.</p>
+          <p className="card-sub">올림 화면 안에서 쓰는 AI 기능입니다. 내 API 키를 넣어야 쓸 수 있고, Claude와 Grok 중에서 고릅니다. 쓴 만큼 그 AI 회사에서 내게 요금이 청구됩니다.</p>
         </div>
         {status &&
           (status.available ? (
@@ -196,7 +196,7 @@ function ProviderSettings({ provider, busy, onModel }: { provider: AiProviderSta
         </div>
       ) : provider.source === 'settings' && !provider.key_unreadable ? (
         <div className="row wrap">
-          <span className="small muted grow">키는 이 PC의 올림 데이터에 암호화되어 저장되어 있습니다.</span>
+          <span className="small muted grow">내 키가 암호화되어 저장되어 있습니다. 내 계정의 AI 기능에만 쓰입니다.</span>
           <button className="btn btn-danger btn-sm" onClick={deleteKey} disabled={remove.isPending}>
             <Trash2 size={14} /> 키 지우기
           </button>
@@ -231,7 +231,7 @@ function ProviderSettings({ provider, busy, onModel }: { provider: AiProviderSta
               </button>
             </div>
           </Field>
-          <p className="tiny muted" style={{ marginTop: 8 }}>키는 이 PC의 올림 데이터에 암호화해 저장하고, 화면에 다시 보여 주지 않습니다.</p>
+          <p className="tiny muted" style={{ marginTop: 8 }}>키는 내 계정의 AI 기능에만 쓰입니다. 암호화해 저장하고, 화면에 다시 보여 주지 않습니다.</p>
         </form>
       )}
     </>
@@ -266,7 +266,8 @@ function McpCard() {
           <Tabs<ClientTab>
             items={[
               { id: 'code', label: 'Claude Code' },
-              { id: 'desktop', label: 'Claude Desktop' },
+              // stdio(Claude Desktop 설정)는 이 PC에서만 쓰는 방식이라 관리자에게만 보인다.
+              ...(info.stdio_command ? [{ id: 'desktop' as const, label: 'Claude Desktop' }] : []),
               { id: 'other', label: '다른 MCP 클라이언트' },
             ]}
             value={tab}
@@ -284,7 +285,7 @@ function McpCard() {
               <p className="tiny muted">키를 새로 만들면 키가 들어간 명령을 바로 복사할 수 있습니다.</p>
             </div>
           )}
-          {tab === 'desktop' && (
+          {tab === 'desktop' && info.stdio_command && (
             <div className="stack">
               <p className="small">
                 Claude Desktop의 설정 › 개발자 › 설정 편집을 눌러 <code className="mono">claude_desktop_config.json</code>에 아래 내용을 넣고 Claude Desktop을 다시

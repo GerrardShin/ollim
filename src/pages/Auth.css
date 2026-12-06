@@ -161,3 +161,54 @@
   gap: 8px;
   line-height: 1.6;
 }
+
+/* Google 버튼 아래 짧은 안내 */
+.auth-note {
+  margin: 8px 0 0;
+  color: var(--text-2);
+  font-size: 12px;
+  text-align: center;
+}
+
+/* 가입 동의 */
+.signup-consent {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+
+.signup-facts {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px 12px;
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.signup-facts dt {
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.signup-facts dd {
+  margin: 0;
+}
+
+.signup-check {
+  display: flex;
+  align-items: flex-start;
+  margin-top: 12px;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.signup-check input {
+  margin-top: 3px;
+}
+

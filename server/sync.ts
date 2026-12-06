@@ -295,15 +295,17 @@ export async function syncDue(ctx: Ctx, now = Date.now()) {
   if (running) return
   running = true
   try {
+    // 이용을 멈춘 사용자의 브랜드는 동기화하지 않는다.
+    const active = 'brand_id NOT IN (SELECT b.id FROM brands b JOIN users u ON u.id = b.owner_id WHERE u.disabled_at IS NOT NULL)'
     const accounts = ctx.db.all<AccountRow>(
-      `SELECT * FROM accounts WHERE status != 'paused' AND mode != 'manual' AND (last_synced_at IS NULL
+      `SELECT * FROM accounts WHERE status != 'paused' AND mode != 'manual' AND ${active} AND (last_synced_at IS NULL
          OR (mode = 'live' AND last_synced_at < ?) OR (mode = 'demo' AND last_synced_at < ?))`,
       now - 30 * MINUTE, now - HOUR,
     )
     for (const account of accounts) {
       await syncAccount(ctx, account.id, now).catch(() => null)
     }
-    const competitors = ctx.db.all<CompetitorRow>('SELECT * FROM competitors WHERE last_synced_at IS NULL OR last_synced_at < ?', now - 6 * HOUR)
+    const competitors = ctx.db.all<CompetitorRow>(`SELECT * FROM competitors WHERE ${active} AND (last_synced_at IS NULL OR last_synced_at < ?)`, now - 6 * HOUR)
     for (const competitor of competitors) {
       await syncCompetitor(ctx, competitor.id, now).catch(() => null)
     }
