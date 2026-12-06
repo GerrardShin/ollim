@@ -5,7 +5,7 @@
 // POST   /setup {name,email,password}        첫 관리자 계정 만들기
 // POST   /login {email,password} · POST /logout · POST /me/password {current,next}  (비밀번호가 없는 계정이나 임시 비밀번호로 들어온 세션은 current를 비워 보낸다)
 // POST   /password-reset {email}             → { ok }  (로그인 없이. 가입한 이메일이면 임시 비밀번호 메일을 보낸다. 가입 여부와 상관없이 같은 답)
-// GET    /mail · PUT /mail MailInput · DELETE /mail → MailStatus   (메일 보내기 SMTP 설정)
+// GET    /mail · PUT /mail MailInput · DELETE /mail → MailStatus   (메일 보내기 SMTP 설정. PUT은 저장 전에 로그인해 본다)
 // POST   /mail/test                          → { ok }  (내 이메일로 시험 메일)
 // GET    /auth/google/start?purpose=login|setup|link   Google 로그인 화면으로 보낸다(브라우저가 직접 여는 주소, 302)
 // GET    /auth/google/callback               Google이 돌려보내는 주소. 끝나면 / 또는 /settings?tab=account 로 보낸다
@@ -116,6 +116,8 @@ export interface MailStatus {
   password_set: boolean
   /** 저장한 비밀번호를 풀 수 없다(암호화 열쇠가 바뀌었을 때). 다시 넣어야 한다 */
   password_unreadable: boolean
+  /** 마지막으로 보내지 못한 때와 그 이유. 보내는 데 성공하거나 설정을 다시 저장하면 지운다 */
+  last_error: { at: number; message: string } | null
 }
 
 export interface MailInput {

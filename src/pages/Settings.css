@@ -143,6 +143,25 @@
   gap: 12px;
 }
 
+.mail-failed {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--critical-soft);
+  color: var(--critical-text);
+  font-size: 13px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.mail-error {
+  margin: 0;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
 .mail-actions {
   display: flex;
   flex-wrap: wrap;

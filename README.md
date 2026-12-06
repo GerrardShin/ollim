@@ -151,8 +151,9 @@ You can sign in to Ollim with a Google account, alongside email and password.
 If you forget your password, Ollim can email a temporary password to the address you signed up with. Set up outgoing mail first in **Settings > My account > Sending mail**. The **Forgot your password?** link appears on the sign-in page only after that.
 
 1. Press **Gmail** or **Naver** to fill in the server, or enter your provider's SMTP server, port and security (SSL/TLS, usually port 465, or STARTTLS, usually port 587).
-2. Enter the user name (usually the full email address) and the password. Most providers need an app password. For Gmail, turn on 2-Step Verification and create one under [App passwords](https://myaccount.google.com/apppasswords). For Naver, allow SMTP in Naver Mail settings (POP3/IMAP).
-3. Press **Send a test email**. It goes only to your own Ollim email address.
+2. Enter the user name (usually the full email address) and the password. Most providers need an app password. For Gmail, turn on 2-Step Verification and create one under [App passwords](https://myaccount.google.com/apppasswords). You can paste it with its spaces. Your Google account password does not work. For Naver, allow SMTP in Naver Mail settings (POP3/IMAP).
+3. Save. Ollim first signs in to the mail server without sending anything. If the server refuses, nothing is saved and the reason is shown in the form.
+4. Press **Send a test email**. It goes only to your own Ollim email address.
 
 You can also set it with `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURITY`, `SMTP_USER`, `SMTP_PASSWORD` and `SMTP_FROM`, for example in `.env`. These win over the page.
 
@@ -161,6 +162,7 @@ You can also set it with `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURITY`, `SMTP_USER`,
 - Signing in with the temporary password asks for a new password before anything else. Setting it signs out your other devices.
 - The answer is the same whether or not the email is registered, and the mail is sent after answering, so the page does not reveal who has an account. Each address can ask 3 times an hour, and all addresses together 20 times an hour.
 - The SMTP password is encrypted like other secrets and never shown again. Demo mode does not send mail.
+- If a mail cannot be sent later (for example after the app password was revoked), the Sending mail card shows when and why. The sign-in page never shows it.
 
 ### Bluesky sign-in (OAuth)
 
@@ -393,8 +395,9 @@ claude mcp add --transport http ollim http://localhost:4400/mcp --header "Author
 비밀번호를 잊으면 가입한 이메일로 임시 비밀번호를 받을 수 있습니다. 먼저 **설정 > 내 계정 > 메일 보내기**에서 메일을 보낼 서버를 정해야 합니다. 그래야 로그인 화면에 **비밀번호를 잊으셨나요?**가 나타납니다.
 
 1. **Gmail**이나 **네이버**를 누르면 서버가 채워집니다. 다른 메일 서비스는 SMTP 서버·포트·보안 방식(SSL/TLS는 보통 465, STARTTLS는 보통 587)을 직접 넣습니다.
-2. 사용자 이름(보통 메일 주소 전체)과 비밀번호를 넣습니다. 대부분 앱 비밀번호가 필요합니다. Gmail은 2단계 인증을 켠 뒤 [앱 비밀번호](https://myaccount.google.com/apppasswords)에서 만듭니다. 네이버는 네이버 메일 환경설정(POP3/IMAP)에서 SMTP를 쓸 수 있게 켭니다.
-3. **시험 메일 보내기**를 누릅니다. 시험 메일은 내 올림 계정 이메일로만 갑니다.
+2. 사용자 이름(보통 메일 주소 전체)과 비밀번호를 넣습니다. 대부분 앱 비밀번호가 필요합니다. Gmail은 2단계 인증을 켠 뒤 [앱 비밀번호](https://myaccount.google.com/apppasswords)에서 만들고, 띄어쓰기가 있는 그대로 붙여 넣어도 됩니다. Google 계정 비밀번호로는 되지 않습니다. 네이버는 네이버 메일 환경설정(POP3/IMAP)에서 SMTP를 쓸 수 있게 켭니다.
+3. 저장합니다. 올림이 먼저 메일 서버에 로그인해 봅니다(메일은 보내지 않음). 서버가 거절하면 저장하지 않고 이유를 폼 안에 보여 줍니다.
+4. **시험 메일 보내기**를 누릅니다. 시험 메일은 내 올림 계정 이메일로만 갑니다.
 
 환경 변수 `SMTP_HOST`·`SMTP_PORT`·`SMTP_SECURITY`·`SMTP_USER`·`SMTP_PASSWORD`·`SMTP_FROM`으로 줘도 됩니다(예: `.env`). 그러면 화면 설정보다 이것이 이깁니다.
 
@@ -403,6 +406,7 @@ claude mcp add --transport http ollim http://localhost:4400/mcp --header "Author
 - 임시 비밀번호로 로그인하면 다른 일을 하기 전에 새 비밀번호부터 정합니다. 정하면 다른 기기의 로그인은 끝납니다.
 - 가입한 이메일인지와 상관없이 같은 답을 주고 메일은 답한 뒤에 보내므로, 누가 가입했는지 알아낼 수 없습니다. 이메일 하나로는 한 시간에 3번, 모두 합쳐 한 시간에 20번까지 요청할 수 있습니다.
 - SMTP 비밀번호는 다른 비밀값처럼 암호화해 저장하고 화면에 다시 보여 주지 않습니다. 체험 모드에서는 메일을 보내지 않습니다.
+- 나중에 메일을 보내지 못하면(예: 앱 비밀번호를 폐기했을 때) 메일 보내기 카드에 그때와 이유가 나옵니다. 로그인 화면에는 드러내지 않습니다.
 
 ### Bluesky 로그인 (OAuth)
 

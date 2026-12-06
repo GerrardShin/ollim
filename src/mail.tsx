@@ -1,11 +1,14 @@
 // 메일 보내기(SMTP) 설정 카드. 비밀번호를 잊었을 때 이 설정으로 임시 비밀번호를 보낸다.
 // 설정 > 내 계정에 들어간다. SMTP 비밀번호는 서버가 암호화해 저장하고 다시 돌려주지 않는다.
+// 저장하면 서버가 먼저 메일 서버에 로그인해 보고, 안 되면 저장하지 않고 이유를 폼 안에 보여 준다.
 
 import { useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { Check, ExternalLink, Mail, Save, Send } from 'lucide-react'
 import type { MailSecurity, MailStatus } from '../server/types.ts'
 import { ApiError, request, useAction, useApi, useBrand } from './lib.ts'
+import { toast } from './toast.ts'
 import { Field, confirmDialog } from './ui.tsx'
 
 interface Preset {
@@ -48,12 +51,14 @@ const PRESETS: Preset[] = [
 ]
 
 const SECURITY_LABEL: Record<MailSecurity, string> = { ssl: 'SSL/TLS', starttls: 'STARTTLS' }
+const GMAIL_HOSTS = ['smtp.gmail.com', 'smtp.googlemail.com']
 const DEFAULT_PORT: Record<MailSecurity, number> = { ssl: 465, starttls: 587 }
 
 export function MailCard() {
   const { state } = useBrand()
   const { data: status } = useApi<MailStatus>(state.demo ? null : '/mail')
   const remover = useAction()
+  const client = useQueryClient()
   const [test, setTest] = useState<{ ok: boolean; text: string } | null>(null)
   const [testing, setTesting] = useState(false)
   const email = state.user?.email ?? ''
@@ -80,6 +85,8 @@ export function MailCard() {
       setTest({ ok: false, text: caught instanceof ApiError ? caught.message : '시험 메일을 보내지 못했습니다.' })
     } finally {
       setTesting(false)
+      // 보내면 서버가 실패 기록을 지우거나 새로 남기므로 상태를 다시 읽는다.
+      void client.invalidateQueries({ queryKey: ['/mail'] })
     }
   }
 
@@ -137,6 +144,13 @@ export function MailCard() {
                 저장해 둔 SMTP 비밀번호를 풀 수 없습니다(암호화 열쇠가 바뀌었습니다). 아래에서 비밀번호를 다시 넣어 주세요.
               </p>
             )}
+            {/* 방금 시험 메일이 실패해 그 이유를 아래에 보여 주는 중이면 같은 내용을 겹쳐 보이지 않는다. */}
+            {status.last_error && !(test && !test.ok) && (
+              <div className="mail-failed st-gap" role="alert">
+                <strong>{new Date(status.last_error.at).toLocaleString('ko-KR')}에 메일을 보내지 못했습니다.</strong>
+                <span>{status.last_error.message}</span>
+              </div>
+            )}
             {status.enabled && (
               <div className="st-gap">
                 <button type="button" className="btn btn-sm" onClick={sendTest} disabled={testing}>
@@ -183,8 +197,12 @@ function MailForm({ status, onSaved, onRemove, removing }: {
     from: status.from && status.from !== status.user ? status.from : '',
   })
   const [error, setError] = useState('')
-  const save = useAction(onSaved)
+  const [busy, setBusy] = useState(false)
+  const client = useQueryClient()
   const preset = PRESETS.find((item) => item.host === form.host.trim().toLowerCase())
+  // Gmail 앱 비밀번호는 영어 소문자 16자리다. 대문자·숫자·기호가 섞였으면 Google 계정 비밀번호를 넣은 것이다.
+  const typed = form.password.replace(/\s+/g, '')
+  const notAppPassword = GMAIL_HOSTS.includes(form.host.trim().toLowerCase()) && (/[^a-z]/.test(typed) || typed.length > 16)
 
   const pick = (item: Preset) => setForm({ ...form, host: item.host, port: String(item.port), security: item.security })
 
@@ -194,25 +212,31 @@ function MailForm({ status, onSaved, onRemove, removing }: {
     setForm({ ...form, security, port })
   }
 
-  const submit = (event: FormEvent) => {
+  const submit = async (event: FormEvent) => {
     event.preventDefault()
     const port = Number(form.port)
     if (!form.host.trim()) return setError('SMTP 서버 주소를 넣어 주세요.')
     if (!Number.isInteger(port) || port < 1 || port > 65535) return setError('포트는 1~65535 사이 숫자로 넣어 주세요.')
     setError('')
-    save.mutate({
-      method: 'PUT',
-      path: '/mail',
-      body: {
+    setBusy(true)
+    try {
+      await request('PUT', '/mail', {
         host: form.host.trim(),
         port,
         security: form.security,
         user: form.user.trim(),
         password: form.password || undefined,
         from: form.from.trim() || undefined,
-      },
-      done: '메일 보내기 설정을 저장했습니다. 시험 메일로 잘 되는지 확인해 보세요.',
-    })
+      })
+      toast('메일 서버 로그인을 확인하고 저장했습니다. 시험 메일로 받는지도 확인해 보세요.')
+      onSaved()
+      await client.invalidateQueries()
+    } catch (caught) {
+      // 메일 서버가 거절한 이유는 길어서 알림 대신 폼 안에 남긴다.
+      setError(caught instanceof ApiError ? caught.message : '저장하지 못했습니다.')
+    } finally {
+      setBusy(false)
+    }
   }
 
   return (
@@ -270,6 +294,7 @@ function MailForm({ status, onSaved, onRemove, removing }: {
       <Field
         label="비밀번호"
         htmlFor="mail-password"
+        error={notAppPassword ? 'Gmail 앱 비밀번호는 영어 소문자 16자리입니다. Google 계정 비밀번호로는 보낼 수 없습니다.' : undefined}
         hint={
           status.password_set && !status.password_unreadable
             ? '비워 두면 저장해 둔 비밀번호를 그대로 씁니다.'
@@ -298,10 +323,10 @@ function MailForm({ status, onSaved, onRemove, removing }: {
           onChange={(event) => setForm({ ...form, from: event.target.value })}
         />
       </Field>
-      {error && <p className="field-error" role="alert">{error}</p>}
+      {error && <p className="field-error mail-error" role="alert">{error}</p>}
       <div className="mail-actions">
-        <button className="btn btn-primary" disabled={save.isPending}>
-          <Save size={16} /> {save.isPending ? '저장 중…' : '메일 보내기 설정 저장'}
+        <button className="btn btn-primary" disabled={busy}>
+          <Save size={16} /> {busy ? '메일 서버에 로그인해 보는 중…' : '메일 보내기 설정 저장'}
         </button>
         {onRemove && (
           <button type="button" className="btn btn-sm btn-danger" onClick={onRemove} disabled={removing}>

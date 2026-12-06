@@ -559,7 +559,8 @@ export function createApp(ctx: Ctx, options: { secureCookie: boolean }) {
 
   // 메일 보내기(SMTP) 설정. 비밀번호를 잊었을 때 임시 비밀번호를 보내는 데 쓴다.
   api.get('/mail', (c) => c.json(mailStatus(ctx)))
-  api.put('/mail', async (c) => c.json(saveMailConfig(ctx, await readBody(c, Schemas.mail), actor(c))))
+  // 저장하기 전에 메일 서버에 로그인해 보고, 안 되면 저장하지 않는다.
+  api.put('/mail', async (c) => c.json(await saveMailConfig(ctx, await readBody(c, Schemas.mail), actor(c))))
   api.delete('/mail', (c) => c.json(removeMailConfig(ctx, actor(c))))
   // 시험 메일은 로그인한 사람 자신의 주소로만 보낸다(올림을 남에게 메일 보내는 데 쓰지 못하게).
   api.post('/mail/test', async (c) => {

@@ -20,6 +20,8 @@ declare module 'nodemailer' {
   }
   export interface Transporter {
     sendMail(message: MailMessage): Promise<{ messageId: string }>
+    /** 서버에 붙어 로그인까지만 해 본다(메일은 보내지 않는다) */
+    verify(): Promise<true>
     close(): void
   }
   export function createTransport(options: SmtpOptions): Transporter

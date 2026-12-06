@@ -142,7 +142,7 @@ test('메일 보내기 설정: 로그인해야 보이고, 비밀번호는 암호
   assert.equal(saved.status, 200)
   assert.deepEqual(saved.data, {
     enabled: true, source: 'settings', host: 'smtp.example.com', port: 465, security: 'ssl',
-    user: 'robot@example.com', from: 'robot@example.com', password_set: true, password_unreadable: false,
+    user: 'robot@example.com', from: 'robot@example.com', password_set: true, password_unreadable: false, last_error: null,
   })
   // SMTP 비밀번호는 암호문으로만 남고 응답에도 없다.
   const stored = ctx.db.setting('smtp_password') ?? ''
@@ -292,17 +292,46 @@ test('메일을 보내지 못해도 같은 답을 주고, 보내지 못한 임�
   assert.equal(resetRow(OWNER.email), undefined)
   const actions = ctx.db.all<{ action: string }>('SELECT action FROM activity ORDER BY id DESC LIMIT 5').map((item) => item.action)
   assert.ok(actions.includes('임시 비밀번호 메일 실패'))
+  // 비밀번호 찾기 화면은 실패를 드러내지 않으므로 설정 화면에서 볼 수 있게 남는다.
+  const owner = await loggedIn(OWNER.email, OWNER.password)
+  const failed = (await owner.json<MailStatus>('GET', '/api/mail')).data.last_error
+  assert.ok(failed && Date.now() - failed.at < 60_000)
+  assert.match(failed.message, /메일을 보내지 못했습니다/)
+  // 다음에 보내는 데 성공하면 지운다.
+  assert.equal((await owner.json('POST', '/api/mail/test')).status, 200)
+  assert.equal((await owner.json<MailStatus>('GET', '/api/mail')).data.last_error, null)
 })
 
-test('진짜 메일 서버(nodemailer)에 닿지 못하면 이유를 알려 준다', async () => {
-  // 비어 있는 포트를 하나 얻어 바로 닫는다. 거기로 보내면 연결이 거절된다.
+/** 비어 있는 포트를 하나 얻어 바로 닫는다. 거기로 붙으면 연결이 거절된다. */
+async function closedPort(): Promise<number> {
   const server = createServer()
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
   const { port } = server.address() as { port: number }
   await new Promise((resolve) => server.close(resolve))
+  return port
+}
 
+const keepOutbox = () => setMailTransportForTests((mail) => void outbox.push(mail))
+
+test('저장할 때 진짜 메일 서버(nodemailer)에 로그인해 보고, 안 되면 저장하지 않는다', async () => {
   const owner = await loggedIn(OWNER.email, OWNER.password)
-  assert.equal((await owner.json('PUT', '/api/mail', { ...SMTP, host: '127.0.0.1', port })).status, 200)
+  const before = ctx.db.setting('smtp_host')
+  const port = await closedPort()
+  setMailTransportForTests(null)
+  try {
+    const result = await owner.json<{ error: string }>('PUT', '/api/mail', { ...SMTP, host: '127.0.0.1', port })
+    assert.equal(result.status, 400)
+    assert.match(result.data.error, /메일 서버에 연결하지 못했습니다/)
+    assert.equal(result.data.error.includes(SMTP.password), false)
+  } finally {
+    keepOutbox()
+  }
+  assert.equal(ctx.db.setting('smtp_host'), before, '로그인이 안 되면 설정을 바꾸지 않는다')
+})
+
+test('진짜 메일 서버(nodemailer)로 보내다 실패하면 이유를 알려 주고 설정 화면에 남긴다', async () => {
+  const owner = await loggedIn(OWNER.email, OWNER.password)
+  assert.equal((await owner.json('PUT', '/api/mail', { ...SMTP, host: '127.0.0.1', port: await closedPort() })).status, 200)
   setMailTransportForTests(null)
   try {
     const result = await owner.json<{ error: string }>('POST', '/api/mail/test')
@@ -310,7 +339,43 @@ test('진짜 메일 서버(nodemailer)에 닿지 못하면 이유를 알려 준�
     assert.match(result.data.error, /메일 서버에 연결하지 못했습니다/)
     assert.equal(result.data.error.includes(SMTP.password), false)
   } finally {
-    setMailTransportForTests((mail) => void outbox.push(mail))
+    keepOutbox()
+  }
+  assert.match((await owner.json<MailStatus>('GET', '/api/mail')).data.last_error?.message ?? '', /연결하지 못했습니다/)
+})
+
+test('Gmail은 앱 비밀번호의 띄어쓰기를 빼고, 계정 비밀번호를 넣으면 앱 비밀번호를 쓰라고 알려 준다', async () => {
+  const owner = await loggedIn(OWNER.email, OWNER.password)
+  const logins: { host: string; user: string; password: string }[] = []
+  setMailTransportForTests(
+    (mail) => void outbox.push(mail),
+    (login) => {
+      logins.push(login)
+      // Gmail처럼 앱 비밀번호가 아니면 거절한다.
+      if (login.password !== 'abcdefghijklmnop') {
+        throw Object.assign(new Error('Invalid login: 535-5.7.8 Username and Password not accepted.'), { code: 'EAUTH' })
+      }
+    },
+  )
+  const gmail = { host: 'smtp.gmail.com', port: 465, security: 'ssl', user: 'sender@example.com' }
+  try {
+    const before = ctx.db.setting('smtp_host')
+    const rejected = await owner.json<{ error: string }>('PUT', '/api/mail', { ...gmail, password: 'Account-Pass-12!' })
+    assert.equal(rejected.status, 400)
+    assert.match(rejected.data.error, /Gmail이 로그인을 거절했습니다/)
+    assert.match(rejected.data.error, /앱 비밀번호\(영어 소문자 16자리\)/)
+    assert.equal(rejected.data.error.includes('Account-Pass-12!'), false)
+    assert.equal(ctx.db.setting('smtp_host'), before)
+
+    // 화면에 4글자씩 띄어 보이는 앱 비밀번호를 그대로 붙여 넣어도 된다.
+    const saved = await owner.json<MailStatus>('PUT', '/api/mail', { ...gmail, password: 'abcd efgh ijkl mnop' })
+    assert.equal(saved.status, 200)
+    assert.equal(logins.at(-1)?.password, 'abcdefghijklmnop')
+    assert.equal(ctx.secrets.decryptJson<string>(ctx.db.setting('smtp_password')!), 'abcdefghijklmnop')
+    assert.equal(saved.data.host, 'smtp.gmail.com')
+    assert.equal(saved.data.last_error, null)
+  } finally {
+    keepOutbox()
   }
 })
 
