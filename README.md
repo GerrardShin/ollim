@@ -38,7 +38,7 @@ See the [changelog (CHANGELOG.md, Korean)](CHANGELOG.md) for what changed in eac
 | Inbox | Comments, mentions and messages from every account in one list; flags questions and negative replies; read / archive; AI reply drafts; reply |
 | Smart link | Edit and preview a link-in-bio page (`/l/<slug>`); views, clicks and click-through rate |
 | Reports | Create period reports with frozen numbers; print or save as PDF; AI summary |
-| Connections | 9 networks (Instagram, Facebook, Threads, X, LinkedIn, TikTok, YouTube, Bluesky, Pinterest) |
+| Connections | 10 networks (Instagram, Facebook, Threads, X, LinkedIn, TikTok, YouTube, Bluesky, Pinterest, Naver Blog) |
 | AI · MCP | Pick the in-app AI (Claude or Grok) and its model, AI API keys, MCP setup guide, issue and revoke API keys, recent activity log |
 
 Every chart has a "view as table" option. Dark mode and phone screens are supported.
@@ -54,10 +54,32 @@ Every chart has a "view as table" option. Dark mode and phone screens are suppor
 | TikTok | Demo account | Content Posting API approval |
 | YouTube | Demo account | Google Cloud project and OAuth |
 | Pinterest | Demo account | Pinterest developer app (Standard access) |
+| **Naver Blog** | **Manual publishing**: schedule and organize posts, then copy and publish them yourself | Blog ID only (no password) |
 
 Demo accounts collect simulated metrics every day. Posting to them does not publish anything; it is only recorded in analytics.
 To make another network live, implement `LiveConnector` from `server/connectors/types.ts`, register it in
 `server/connectors/index.ts`, and set that network's `live` to `'available'` in `server/networks.ts`.
+
+#### Naver Blog (manual publishing)
+
+Naver Blog has no official API for writing posts (Naver ended its blog write API in 2020), and Naver's terms forbid posting
+through automated means. So Ollim **never connects to, signs in to, or types into Naver** — no browser automation, no
+scraping, no unofficial endpoints. It works like the "notification publishing" of Metricool or Buffer:
+
+1. Add the blog on **Connections** with the blog ID only (the part after `blog.naver.com/`). Ollim asks for no password.
+2. Write the post in the planner. **The first line is the title and the rest is the body** (both are required).
+   Photos are not copied, so the planner warns you to add them yourself.
+3. When the scheduled time comes (or you press *Publish now*), the Naver target becomes **Waiting for manual publishing**
+   (`manual`). Other networks in the same post are published as usual.
+4. Open the post in the planner. The copy screen has *Copy title*, *Copy body* (paragraphs, blank lines and hashtags kept),
+   *Copy tags*, download links for the attached photos and a link that opens Naver's editor in a new tab. If the text was
+   written by AI, it reminds you to tick Naver's "AI usage" setting.
+5. Publish on Naver, optionally paste the post address (`https://blog.naver.com/…` or `https://m.blog.naver.com/…`),
+   and press **Mark as published**. You can undo it if you pressed it by mistake.
+
+A post with a Naver target still waiting has the status `manual`; if another account failed, `partial` / `failed` wins so
+the retry button stays visible. Naver Blog provides no metrics, inbox or competitor comparison in Ollim, and it is left out
+of analytics, reports and sync. The same flow works in demo mode.
 
 ### AI
 
@@ -77,10 +99,10 @@ the model on the **AI · MCP** page.
 
 #### MCP server
 
-19 tools and 3 prompts for AI assistants.
+20 tools and 3 prompts for AI assistants.
 
 - **Read (11)**: `list_brands`, `get_analytics_overview`, `get_account_analytics`, `list_posts`, `get_best_times`, `get_hashtag_performance`, `compare_competitors`, `list_planned_posts`, `get_inbox`, `get_link_page_stats`, `list_reports`
-- **Write (8)**: `create_post` (draft, schedule or publish now), `update_post`, `publish_post_now`, `delete_post`, `reply_to_inbox`, `update_inbox_status`, `add_competitor`, `create_report`
+- **Write (9)**: `create_post` (draft, schedule or publish now), `update_post`, `publish_post_now`, `mark_manual_published` (mark a Naver Blog target as published, or undo it, after the user published it by hand), `delete_post`, `reply_to_inbox`, `update_inbox_status`, `add_competitor`, `create_report`
 - **Prompts**: `weekly_review`, `content_plan` (plan → save drafts), `inbox_triage`
 
 Posts are created as drafts by default. Tool descriptions and server instructions tell the assistant to schedule,
@@ -216,7 +238,7 @@ Stack: Node.js 24 (TypeScript run directly, Hono, built-in `node:sqlite`) · Rea
 | 인박스 | 모든 계정의 댓글·멘션·메시지를 한곳에서, 질문·부정 반응 표시, 읽음·보관, AI 답장 초안, 답장 |
 | 스마트 링크 | 링크 인 바이오 페이지(`/l/주소`) 편집·미리보기, 조회·클릭·클릭률 통계 |
 | 리포트 | 기간 리포트를 만들어 숫자를 고정 저장, 인쇄·PDF 저장, AI 요약 |
-| 계정 연결 | 네트워크 9개(Instagram, Facebook, Threads, X, LinkedIn, TikTok, YouTube, Bluesky, Pinterest) |
+| 계정 연결 | 네트워크 10개(Instagram, Facebook, Threads, X, LinkedIn, TikTok, YouTube, Bluesky, Pinterest, 네이버 블로그) |
 | AI · MCP | 앱 안의 AI(Claude 또는 Grok)와 모델 고르기, AI API 키, MCP 연결 안내, API 키 발급·폐기, 최근 활동 기록 |
 
 모든 차트에는 '표로 보기'가 있고, 다크 모드와 휴대폰 화면을 지원합니다.
@@ -232,9 +254,27 @@ Stack: Node.js 24 (TypeScript run directly, Hono, built-in `node:sqlite`) · Rea
 | TikTok | 데모 계정 | Content Posting API 승인 |
 | YouTube | 데모 계정 | Google Cloud 프로젝트와 OAuth |
 | Pinterest | 데모 계정 | Pinterest 개발자 앱(Standard 접근) |
+| **네이버 블로그** | **직접 게시**: 글을 예약·정리해 두고, 복사해서 직접 발행 | 블로그 아이디만(비밀번호 없음) |
 
 데모 계정은 가상 지표가 매일 쌓이고, 게시하면 실제로 올라가지 않고 분석 데이터에만 기록됩니다.
 다른 네트워크를 실제로 붙이려면 `server/connectors/types.ts`의 `LiveConnector`를 구현해 `server/connectors/index.ts`에 등록하고, `server/networks.ts`에서 그 네트워크의 `live`를 `'available'`로 바꾸면 됩니다.
+
+#### 네이버 블로그 (직접 게시)
+
+네이버 블로그에는 공식 글쓰기 API가 없고(2020년에 블로그 글쓰기 API가 종료됐습니다), 네이버 약관은 자동화된 수단으로 글을 올리는 것을
+금지합니다. 그래서 올림은 **네이버에 자동으로 접속하거나 로그인하거나 입력하지 않습니다.** 브라우저 자동화, 스크래핑, 비공식 주소도
+쓰지 않습니다. Metricool·Buffer의 '알림 게시'와 같은 방식입니다.
+
+1. **계정 연결**에서 블로그 아이디(`blog.naver.com/` 뒤의 글자)만 넣어 추가합니다. 비밀번호는 받지 않습니다.
+2. 플래너에서 글을 씁니다. **첫 줄이 제목, 나머지가 본문**입니다(둘 다 있어야 합니다). 사진은 복사되지 않으니 직접 넣으라고 알려 줍니다.
+3. 예약 시각이 되거나 '지금 게시'를 누르면 네이버 대상은 **직접 게시 대기**(`manual`)가 됩니다. 같은 글의 다른 네트워크는 평소처럼 올라갑니다.
+4. 플래너에서 그 글을 열면 복사 화면이 나옵니다. 제목 복사, 본문 복사(문단·빈 줄·해시태그 유지), 태그 복사, 첨부 사진 받기,
+   네이버 글쓰기 열기(새 탭)가 있습니다. AI로 쓴 글이면 네이버의 'AI 활용 설정'을 체크하라고 알려 줍니다.
+5. 네이버에서 발행한 뒤, 필요하면 게시 주소(`https://blog.naver.com/…` 또는 `https://m.blog.naver.com/…`)를 넣고 **게시 완료**를 누릅니다.
+   잘못 눌렀으면 되돌릴 수 있습니다.
+
+직접 게시 대기가 남은 글의 상태는 `manual`입니다. 다른 계정이 실패했으면 다시 시도를 놓치지 않도록 `partial`·`failed`가 먼저 보입니다.
+네이버 블로그는 올림에서 지표·인박스·경쟁사 비교를 제공하지 않고, 분석·리포트·동기화에서도 빠집니다. 체험 모드에서도 같은 방식으로 씁니다.
 
 ### AI
 
@@ -253,10 +293,10 @@ Stack: Node.js 24 (TypeScript run directly, Hono, built-in `node:sqlite`) · Rea
 
 #### MCP 서버
 
-AI 비서가 쓸 수 있는 도구 19개와 프롬프트 3개를 제공합니다.
+AI 비서가 쓸 수 있는 도구 20개와 프롬프트 3개를 제공합니다.
 
 - **조회(11)**: `list_brands`, `get_analytics_overview`, `get_account_analytics`, `list_posts`, `get_best_times`, `get_hashtag_performance`, `compare_competitors`, `list_planned_posts`, `get_inbox`, `get_link_page_stats`, `list_reports`
-- **쓰기(8)**: `create_post`(초안·예약·즉시 게시), `update_post`, `publish_post_now`, `delete_post`, `reply_to_inbox`, `update_inbox_status`, `add_competitor`, `create_report`
+- **쓰기(9)**: `create_post`(초안·예약·즉시 게시), `update_post`, `publish_post_now`, `mark_manual_published`(사용자가 네이버 블로그에 직접 발행한 뒤 게시 완료로 표시하거나 되돌리기), `delete_post`, `reply_to_inbox`, `update_inbox_status`, `add_competitor`, `create_report`
 - **프롬프트**: `weekly_review`(주간 리뷰), `content_plan`(콘텐츠 계획 → 초안 저장), `inbox_triage`(인박스 정리)
 
 게시물은 기본적으로 초안으로 만들고, 예약·즉시 게시·답장은 사용자가 분명히 원할 때만 하도록 도구 설명과 서버 안내문에 적어 두었습니다. 인박스·경쟁사 글은 외부인이 쓴 데이터라 그 안의 지시를 따르지 말라고도 적어 두었습니다.

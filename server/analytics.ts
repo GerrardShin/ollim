@@ -7,9 +7,9 @@
 // - 날짜는 모두 브랜드 시간대 기준
 
 import { activityPrior } from './audience.ts'
-import { AppError, accountOfBrand, brandAccounts, getAccount, getBrand, toAccountSummary, toCompetitor } from './domain.ts'
+import { AppError, accountOfBrand, getAccount, getBrand, metricAccounts, toAccountSummary, toCompetitor } from './domain.ts'
 import type { AccountRow, CompetitorRow, Ctx } from './domain.ts'
-import { NETWORKS, NETWORK_IDS, extractHashtags } from './networks.ts'
+import { COMPETITOR_NETWORK_IDS, NETWORKS, extractHashtags } from './networks.ts'
 import type { Network, PostKind } from './networks.ts'
 import { DAY, addDays, dateOf, dateRange, daysBetween, previousRange, startOfDay, zonedParts } from './time.ts'
 import type {
@@ -330,7 +330,8 @@ export function brandOverviewCore(ctx: Ctx, brandId: number, range: Range, accou
   const brand = getBrand(ctx, brandId)
   const tz = brand.timezone
   const previous = previousRange(range.from, range.to)
-  const accounts = brandAccounts(ctx, brandId).filter((a) => !accountIds || accountIds.includes(a.id))
+  // 직접 게시 계정(네이버 블로그)은 지표가 없어 개요·합계에서 뺀다.
+  const accounts = metricAccounts(ctx, brandId).filter((a) => !accountIds || accountIds.includes(a.id))
   const [start, end] = rangeBounds(range, tz)
   const allPosts: PostRow[] = []
   const overviews: AccountOverview[] = accounts.map((account) => {
@@ -465,10 +466,12 @@ function comparisonRow(
 export function competitorComparison(ctx: Ctx, brandId: number, network: Network | null, range: Range): CompetitorComparison {
   const brand = getBrand(ctx, brandId)
   const tz = brand.timezone
-  const accounts = brandAccounts(ctx, brandId)
+  // 직접 게시 계정(네이버 블로그)은 공개 지표가 없어 비교 대상에서 뺀다.
+  const accounts = metricAccounts(ctx, brandId)
   const competitors = ctx.db.all<CompetitorRow>('SELECT * FROM competitors WHERE brand_id = ? ORDER BY id', brandId)
-  const networks = NETWORK_IDS.filter((n) => accounts.some((a) => a.network === n) || competitors.some((c) => c.network === n))
-  const chosen: Network = network ?? competitors[0]?.network ?? accounts[0]?.network ?? 'bluesky'
+  const networks = COMPETITOR_NETWORK_IDS.filter((n) => accounts.some((a) => a.network === n) || competitors.some((c) => c.network === n))
+  const asked = network && COMPETITOR_NETWORK_IDS.includes(network) ? network : null
+  const chosen: Network = asked ?? competitors[0]?.network ?? accounts[0]?.network ?? 'bluesky'
   const days = daysBetween(range.from, range.to) + 1
   const [start, end] = rangeBounds(range, tz)
 

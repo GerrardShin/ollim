@@ -1,3 +1,5 @@
+import { readdirSync } from 'node:fs'
+import { basename, dirname } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import type { SQLInputValue, StatementSync } from 'node:sqlite'
 
@@ -41,7 +43,7 @@ CREATE TABLE IF NOT EXISTS accounts (
   id INTEGER PRIMARY KEY,
   brand_id INTEGER NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
   network TEXT NOT NULL,
-  mode TEXT NOT NULL CHECK (mode IN ('demo','live')),
+  mode TEXT NOT NULL CHECK (mode IN ('demo','live','manual')),
   handle TEXT NOT NULL,
   display_name TEXT NOT NULL DEFAULT '',
   avatar_url TEXT NOT NULL DEFAULT '',
@@ -74,7 +76,7 @@ CREATE TABLE IF NOT EXISTS posts (
   text TEXT NOT NULL DEFAULT '',
   media TEXT NOT NULL DEFAULT '[]',
   link TEXT NOT NULL DEFAULT '',
-  status TEXT NOT NULL CHECK (status IN ('draft','scheduled','publishing','published','partial','failed')),
+  status TEXT NOT NULL CHECK (status IN ('draft','scheduled','publishing','manual','published','partial','failed')),
   scheduled_at INTEGER,
   published_at INTEGER,
   source TEXT NOT NULL DEFAULT 'web' CHECK (source IN ('web','mcp','ai')),
@@ -91,7 +93,7 @@ CREATE TABLE IF NOT EXISTS post_targets (
   post_id INTEGER NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
   account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
   text_override TEXT,
-  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','publishing','published','failed')),
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','publishing','manual','published','failed')),
   attempts INTEGER NOT NULL DEFAULT 0,
   next_attempt_at INTEGER,
   error TEXT NOT NULL DEFAULT '',
@@ -268,7 +270,10 @@ export class Db {
   private readonly statements = new Map<string, StatementSync>()
   private depth = 0
 
+  private readonly file: string
+
   constructor(file: string) {
+    this.file = file
     this.raw = new DatabaseSync(file)
     // 웹 서버와 MCP(stdio) 프로세스가 같은 파일을 함께 쓰므로 WAL과 대기 시간을 켠다.
     this.raw.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON; PRAGMA synchronous = NORMAL;')
@@ -289,6 +294,92 @@ export class Db {
       }
     }
     this.raw.exec('CREATE UNIQUE INDEX IF NOT EXISTS users_google_sub ON users (google_sub) WHERE google_sub IS NOT NULL')
+    this.widenChecks()
+  }
+
+  /**
+   * 직접 게시(네이버 블로그)로 새로 생긴 값 'manual'을 예전 DB의 CHECK 제약에도 넣는다.
+   * SQLite는 CHECK 제약을 ALTER로 바꿀 수 없어, SQLite 공식 안내(ALTER TABLE 문서의 표 고치기 절차)대로
+   * 같은 모양의 새 표를 만들어 행을 옮기고 이름을 바꾼다. 다른 표가 참조하는 표라서 외래 키 검사를 잠시 끄고
+   * (끄지 않으면 옛 표를 지울 때 ON DELETE CASCADE가 돌아 관련 행이 지워진다) 한 트랜잭션 안에서 한다.
+   */
+  private widenChecks() {
+    const changes = [
+      { table: 'accounts', from: "CHECK (mode IN ('demo','live'))", to: "CHECK (mode IN ('demo','live','manual'))" },
+      {
+        table: 'posts',
+        from: "CHECK (status IN ('draft','scheduled','publishing','published','partial','failed'))",
+        to: "CHECK (status IN ('draft','scheduled','publishing','manual','published','partial','failed'))",
+      },
+      {
+        table: 'post_targets',
+        from: "CHECK (status IN ('pending','publishing','published','failed'))",
+        to: "CHECK (status IN ('pending','publishing','manual','published','failed'))",
+      },
+    ]
+    const tableSql = (table: string) =>
+      (this.raw.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?").get(table) as { sql: string } | undefined)?.sql ?? ''
+    const pending = () => changes.filter((change) => tableSql(change.table).includes(change.from))
+    if (pending().length === 0) return
+
+    // 표를 다시 만들기 전에 지금 DB를 같은 폴더에 통째로 복사해 둔다(*.bak은 .gitignore 대상).
+    // 일이 잘못돼도 이 사본으로 되돌릴 수 있게 하려는 것이다. VACUUM INTO는 트랜잭션 밖에서만 된다.
+    // 앞서 이전이 실패해 사본이 이미 있으면, 켤 때마다 사본이 쌓이지 않게 다시 만들지 않는다.
+    if (this.file !== ':memory:' && this.file !== '') {
+      const prefix = `${basename(this.file)}.before-manual-`
+      const exists = readdirSync(dirname(this.file)).some((name) => name.startsWith(prefix) && name.endsWith('.bak'))
+      if (!exists) {
+        const backup = `${this.file}.before-manual-${Date.now()}.bak`
+        this.raw.exec(`VACUUM INTO '${backup.replaceAll("'", "''")}'`)
+      }
+    }
+
+    // 표를 고치기 전부터 있던 외래 키 어긋남은 이번 변경 탓이 아니므로, 새로 생긴 어긋남만 실패로 본다.
+    const brokenKeys = () => new Set((this.raw.prepare('PRAGMA foreign_key_check').all() as Record<string, unknown>[]).map((row) => JSON.stringify(row)))
+    const brokenBefore = brokenKeys()
+
+    this.raw.exec('PRAGMA foreign_keys = OFF')
+    try {
+      this.beginImmediateWithRetry()
+      try {
+        // 웹 서버와 MCP(stdio)가 동시에 열 수 있어, 잠근 뒤에 다시 확인한다.
+        for (const change of pending()) {
+          const temp = `${change.table}__widen`
+          const indexes = (this.raw.prepare("SELECT sql FROM sqlite_master WHERE type = 'index' AND tbl_name = ? AND sql IS NOT NULL").all(change.table) as { sql: string }[])
+          const create = tableSql(change.table).replace(change.from, change.to).replace(/^CREATE TABLE\s+"?\w+"?/i, `CREATE TABLE ${temp}`)
+          this.raw.exec(create)
+          this.raw.exec(`INSERT INTO ${temp} SELECT * FROM ${change.table}`)
+          this.raw.exec(`DROP TABLE ${change.table}`)
+          this.raw.exec(`ALTER TABLE ${temp} RENAME TO ${change.table}`)
+          for (const index of indexes) this.raw.exec(index.sql)
+        }
+        if ([...brokenKeys()].some((row) => !brokenBefore.has(row))) throw new Error('DB 표를 고치는 중 외래 키가 어긋났습니다. 변경을 되돌립니다.')
+        this.raw.exec('COMMIT')
+      } catch (error) {
+        this.raw.exec('ROLLBACK')
+        throw error
+      }
+    } finally {
+      this.raw.exec('PRAGMA foreign_keys = ON')
+    }
+  }
+
+  /**
+   * 웹 서버와 MCP(stdio)가 거의 동시에 켜지면 한쪽이 표를 고치는 동안 다른 쪽은 잠금을 기다린다.
+   * busy_timeout(5초)을 넘겨도 바로 죽지 않게 몇 번 더 기다린다. 잠근 뒤에는 pending()으로 다시 확인하므로
+   * 먼저 끝난 쪽이 이미 고쳤으면 아무것도 하지 않는다.
+   */
+  private beginImmediateWithRetry() {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        this.raw.exec('BEGIN IMMEDIATE')
+        return
+      } catch (error) {
+        const busy = /database is locked|SQLITE_BUSY/i.test(error instanceof Error ? error.message : String(error))
+        if (!busy || attempt >= 6) throw error
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000)
+      }
+    }
   }
 
   private statement(sql: string): StatementSync {

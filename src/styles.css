@@ -904,6 +904,15 @@ hr {
   font-size: 11px;
 }
 
+/* 직접 게시 계정(네이버 블로그) 표시 */
+.badge-manual {
+  height: 18px;
+  padding: 0 6px;
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: 11px;
+}
+
 .chip {
   display: inline-flex;
   align-items: center;

@@ -304,7 +304,7 @@ function Upcoming({ posts }: { posts: PlannedPost[] }) {
     <section className="card">
       <CardHead
         title="다가오는 예약"
-        sub="곧 올라갈 게시물입니다"
+        sub={posts.some((post) => post.status === 'manual') ? '곧 올라갈 게시물과 네이버 블로그에 직접 발행할 글입니다' : '곧 올라갈 게시물입니다'}
         action={
           <Link to="/planner" className="btn btn-ghost btn-sm">
             플래너 <ArrowRight size={14} />

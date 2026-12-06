@@ -10,7 +10,7 @@ import {
 } from 'lucide-react'
 import type { ID, InboxItem, InboxKind, InboxList, InboxStatus } from '../../server/types.ts'
 import {
-  INBOX_KIND_LABELS, INBOX_STATUS_LABELS, NETWORKS, accountOf, countChars, dateTimeLabel, num, qs, relativeTime, request, useApi, useBrand,
+  INBOX_KIND_LABELS, INBOX_STATUS_LABELS, NETWORKS, accountOf, countChars, dateTimeLabel, metricAccounts, num, qs, relativeTime, request, useApi, useBrand,
 } from '../lib.ts'
 import { toast } from '../toast.ts'
 import { AccountChip, AccountSelect, Avatar, Empty, ExternalLink, PageHead, Pending, Spinner, Tabs } from '../ui.tsx'
@@ -112,7 +112,7 @@ export function InboxPage() {
 
   const allChecked = items.length > 0 && items.every((item) => checked.includes(item.id))
 
-  if (brand.accounts.length === 0) {
+  if (metricAccounts(brand).length === 0) {
     return (
       <>
         <PageHead title="인박스" sub="연결한 계정에 달린 댓글·멘션·메시지를 한곳에서 확인하고 답장합니다." />
@@ -140,7 +140,7 @@ export function InboxPage() {
       />
 
       <div className="toolbar">
-        <AccountSelect accounts={brand.accounts} value={account} onChange={setAccount} allLabel="모든 계정" />
+        <AccountSelect accounts={metricAccounts(brand)} value={account} onChange={setAccount} allLabel="모든 계정" />
         <select className="select inline" value={kind} aria-label="종류" onChange={(event) => setKind(event.target.value as InboxKind | '')}>
           <option value="">모든 종류</option>
           {KIND_ORDER.map((item) => (

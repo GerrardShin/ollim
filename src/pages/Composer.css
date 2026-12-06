@@ -321,3 +321,144 @@
 .cp-results td {
   vertical-align: top;
 }
+
+/* ───── 네이버 블로그 제목 안내(작성기) ───── */
+
+.cp-blog-hint {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin-top: 8px;
+  color: var(--text-2);
+  font-size: 12.5px;
+}
+
+.cp-blog-hint .net-icon {
+  flex: none;
+  margin-top: 1px;
+}
+
+.cp-blog-title {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.cp-blog-missing {
+  color: var(--critical-text);
+}
+
+/* ───── 직접 게시 복사 화면 ───── */
+
+.cp-manual-text {
+  color: var(--serious-text);
+}
+
+.cp-manual {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px;
+  border: 1px solid var(--border-strong);
+  border-left: 3px solid var(--serious);
+  border-radius: 12px;
+}
+
+.cp-manual-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.cp-manual-head h3 {
+  font-size: 15px;
+}
+
+.cp-manual-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cp-manual-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.cp-manual-label {
+  font-weight: 600;
+}
+
+.cp-manual-box {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.cp-manual-body {
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.cp-manual-media {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cp-manual-media li {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  max-width: 120px;
+  font-size: 12px;
+}
+
+.cp-manual-media img,
+.cp-manual-video {
+  display: grid;
+  place-items: center;
+  width: 96px;
+  height: 96px;
+  border-radius: 8px;
+  object-fit: cover;
+  background: var(--surface-2);
+}
+
+.cp-manual-media a {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  overflow-wrap: anywhere;
+}
+
+.cp-manual-done {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.cp-manual-done .field {
+  flex: 1 1 260px;
+  margin: 0;
+}
+
+.cp-manual-status {
+  min-height: 1em;
+  margin: 0;
+  color: var(--good-text);
+}

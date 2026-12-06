@@ -2,7 +2,7 @@
 
 import { reportSummary } from './ai.ts'
 import { accountAnalytics, brandOverviewCore, listPosts } from './analytics.ts'
-import { AppError, accountOfBrand, brandAccounts, getBrand, logActivity, parseJson } from './domain.ts'
+import { AppError, accountOfBrand, getBrand, hasMetrics, logActivity, metricAccounts, parseJson } from './domain.ts'
 import type { Ctx } from './domain.ts'
 import { daysBetween, isDateStr } from './time.ts'
 import type { Insight, ReportData, ReportInput, ReportSummary } from './types.ts'
@@ -39,10 +39,12 @@ export async function createReport(ctx: Ctx, brandId: number, input: ReportInput
   if (!isDateStr(input.from) || !isDateStr(input.to) || input.from > input.to) throw new AppError(400, '리포트 기간이 올바르지 않습니다.')
   if (daysBetween(input.from, input.to) > 400) throw new AppError(400, '리포트 기간은 400일 이내로 골라 주세요.')
   const title = (input.title ?? '').trim().slice(0, 80) || `${brand.name} 성과 리포트`
-  const ids = input.account_ids?.length
-    ? [...new Set(input.account_ids)].map((id) => accountOfBrand(ctx, brandId, id).id)
-    : brandAccounts(ctx, brandId).map((a) => a.id)
-  if (!ids.length) throw new AppError(400, '리포트에 넣을 계정이 없습니다. 먼저 계정을 연결해 주세요.')
+  // 직접 게시 계정(네이버 블로그)은 지표가 없어 리포트에서 뺀다.
+  const ids = (input.account_ids?.length
+    ? [...new Set(input.account_ids)].map((id) => accountOfBrand(ctx, brandId, id))
+    : metricAccounts(ctx, brandId)
+  ).filter(hasMetrics).map((a) => a.id)
+  if (!ids.length) throw new AppError(400, '리포트에 넣을 계정이 없습니다. 지표를 모으는 계정을 먼저 연결해 주세요(네이버 블로그는 지표를 제공하지 않습니다).')
   const range = { from: input.from, to: input.to }
 
   const core = brandOverviewCore(ctx, brandId, range, ids)

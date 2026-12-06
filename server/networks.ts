@@ -1,7 +1,7 @@
 // 소셜 네트워크별 규칙. 서버(검증)와 화면(작성기 글자 수 표시)이 함께 쓴다.
 // Node 전용 API를 쓰지 않는 순수 코드만 둔다.
 
-export const NETWORK_IDS = ['instagram', 'facebook', 'threads', 'x', 'linkedin', 'tiktok', 'youtube', 'bluesky', 'pinterest'] as const
+export const NETWORK_IDS = ['instagram', 'facebook', 'threads', 'x', 'linkedin', 'tiktok', 'youtube', 'bluesky', 'pinterest', 'naver_blog'] as const
 export type Network = (typeof NETWORK_IDS)[number]
 
 export const POST_KINDS = ['text', 'image', 'video', 'carousel', 'reel', 'story', 'link'] as const
@@ -30,8 +30,11 @@ export interface NetworkInfo {
   /** 네트워크가 제공하는 지표. false면 화면에서 '제공 안 함'으로 보인다. */
   metrics: { impressions: boolean; reach: boolean; saves: boolean; videoViews: boolean }
   kinds: PostKind[]
-  /** 실제 연결: available = 지금 연결 가능, planned = 공식 API 앱 등록이 필요해 아직 데모로만 제공 */
-  live: 'available' | 'planned'
+  /**
+   * 실제 연결: available = 지금 연결 가능, planned = 공식 API 앱 등록이 필요해 아직 데모로만 제공,
+   * manual = 공식 글쓰기 API가 없어 올림은 글을 준비·예약만 하고, 붙여넣기와 발행은 사용자가 직접 한다(직접 게시).
+   */
+  live: 'available' | 'planned' | 'manual'
   liveNote: string
 }
 
@@ -90,6 +93,87 @@ export const NETWORKS: Record<Network, NetworkInfo> = {
     kinds: ['image', 'video'],
     live: 'planned', liveNote: 'Pinterest 개발자 앱(Standard 접근 권한)이 필요합니다.',
   },
+  naver_blog: {
+    // 네이버는 블로그 본문 글자 수 상한을 공식 문서로 밝히지 않는다. 근거 없는 숫자를 지어내지 않도록
+    // 올림이 한 글에 받는 문구 상한(normalizeInput의 70,000자)과 같은 넉넉한 내부 상한만 둔다.
+    // 첨부 개수도 같은 까닭으로 올림의 첨부 상한(10개)을 그대로 쓴다.
+    id: 'naver_blog', label: '네이버 블로그', color: '#03C75A', maxChars: 70_000, mediaRequired: 'none', maxMedia: 10,
+    metrics: { impressions: false, reach: false, saves: false, videoViews: false },
+    kinds: ['text', 'image', 'link'],
+    live: 'manual',
+    liveNote: '네이버 블로그는 공식 글쓰기 API가 없습니다. 올림은 글을 예약·정리해 두고, 붙여넣기와 발행은 네이버에서 직접 합니다(직접 게시).',
+  },
+}
+
+/** 직접 게시 네트워크인지(공식 글쓰기 API가 없어 사용자가 붙여넣고 발행한다) */
+export function isManualNetwork(network: Network): boolean {
+  return NETWORKS[network].live === 'manual'
+}
+
+/** 경쟁사 비교를 할 수 있는 네트워크. 직접 게시 네트워크는 공개 지표를 가져올 수 없어 뺀다. */
+export const COMPETITOR_NETWORK_IDS: Network[] = NETWORK_IDS.filter((network) => !isManualNetwork(network))
+
+/** 네이버 블로그 아이디(blog.naver.com/ 뒤의 글자): 영문·숫자·_·- 만. 길이는 넉넉한 안전 상한만 둔다. */
+const NAVER_BLOG_ID = /^[A-Za-z0-9_-]{1,50}$/
+
+/**
+ * 네이버 블로그 아이디를 정리한다. 'https://blog.naver.com/아이디'나 '@아이디'처럼 넣어도 아이디만 남긴다.
+ * 규칙에 맞지 않으면 null.
+ */
+export function normalizeNaverBlogId(value: string): string | null {
+  let id = value.trim().replace(/^@+/, '')
+  // 글 주소(예: m.blog.naver.com/PostView.naver?blogId=아이디&logNo=…)는 blogId 값이 아이디다.
+  const fromQuery = id.match(/^(?:https?:\/\/)?(?:m\.)?blog\.naver\.com\/[^?#\s]*\?(?:[^#\s]*&)?blogId=([^&#\s]+)/i)
+  if (fromQuery) return NAVER_BLOG_ID.test(fromQuery[1]) ? fromQuery[1] : null
+  const fromUrl = id.match(/^(?:https?:\/\/)?(?:m\.)?blog\.naver\.com\/([^/?#\s]+)(?:[/?#].*)?$/i)
+  if (fromUrl) id = fromUrl[1]
+  return NAVER_BLOG_ID.test(id) ? id : null
+}
+
+/** 네이버 블로그 글쓰기 화면 주소(사용자가 새 탭으로 연다. 올림은 이 주소에 접속하지 않는다) */
+export function naverWriteUrl(blogId: string): string {
+  return `https://blog.naver.com/${encodeURIComponent(blogId)}?Redirect=Write&`
+}
+
+/** 직접 게시 완료 때 받는 게시 주소인지(네이버 블로그 PC·모바일 주소만) */
+export function isNaverBlogPostUrl(value: string): boolean {
+  if (!/^https:\/\/(m\.)?blog\.naver\.com\//.test(value)) return false
+  try {
+    new URL(value)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** 게시할 문구(링크가 본문에 없으면 끝에 붙인다. 게시할 때도, 직접 게시 복사 화면에서도 똑같이 붙인다) */
+export function composedText(text: string, link: string): string {
+  return link && !text.includes(link) ? `${text}\n\n${link}`.trim() : text
+}
+
+/**
+ * 블로그 글 나누기: 첫 줄은 제목, 나머지는 본문. 본문은 앞쪽 빈 줄과 끝 공백만 떼고
+ * 문단·빈 줄·해시태그는 그대로 둔다.
+ */
+export function splitTitleBody(text: string): { title: string; body: string } {
+  const lines = text.replace(/\r\n?/g, '\n').split('\n')
+  const title = (lines[0] ?? '').trim()
+  const rest = lines.slice(1)
+  while (rest.length && !rest[0].trim()) rest.shift()
+  return { title, body: rest.join('\n').replace(/\s+$/, '') }
+}
+
+/** 본문에 나온 순서대로 해시태그를 뽑는다(대소문자 유지, # 제외). 네이버 태그 칸에 넣을 때 쓴다. */
+export function hashtagsInOrder(text: string): string[] {
+  const seen = new Set<string>()
+  const tags: string[] = []
+  for (const match of text.matchAll(/(?:^|[^\p{L}\p{N}_&])#([\p{L}\p{N}_]{1,64})/gu)) {
+    const tag = match[1]
+    if (/^\d+$/.test(tag) || seen.has(tag.toLowerCase())) continue
+    seen.add(tag.toLowerCase())
+    tags.push(tag)
+  }
+  return tags
 }
 
 export function isNetwork(value: unknown): value is Network {
@@ -113,6 +197,7 @@ export function profileUrl(network: Network, handle: string): string {
     case 'youtube': return `https://www.youtube.com/@${h}`
     case 'bluesky': return `https://bsky.app/profile/${h}`
     case 'pinterest': return `https://www.pinterest.com/${h}/`
+    case 'naver_blog': return `https://blog.naver.com/${h}`
   }
 }
 

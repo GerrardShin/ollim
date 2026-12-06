@@ -5,7 +5,7 @@ import { ConnectorError } from './connectors/types.ts'
 import { AppError, excerpt, getAccount, getBrand, isHttpUrl, logActivity, parseJson } from './domain.ts'
 import type { AccountRow, Ctx } from './domain.ts'
 import { isLocalMediaUrl, loadForPublish, mediaSize } from './media.ts'
-import { NETWORKS, countChars } from './networks.ts'
+import { NETWORKS, composedText, countChars, isManualNetwork, isNaverBlogPostUrl, splitTitleBody } from './networks.ts'
 import type { Network } from './networks.ts'
 import { demoPublish } from './simulate.ts'
 import { MINUTE, addDays, startOfDay, toZonedIso } from './time.ts'
@@ -100,7 +100,7 @@ export function listPlanned(ctx: Ctx, brandId: number, query: { from?: string; t
   const brand = getBrand(ctx, brandId)
   const where = ['brand_id = ?']
   const params: (string | number)[] = [brandId]
-  const when = "CASE WHEN status IN ('published','partial') THEN COALESCE(published_at, scheduled_at) ELSE scheduled_at END"
+  const when = "CASE WHEN status IN ('published','partial','manual') THEN COALESCE(published_at, scheduled_at) ELSE scheduled_at END"
   if (query.from) {
     where.push(`${when} >= ?`)
     params.push(startOfDay(query.from, brand.timezone))
@@ -110,7 +110,9 @@ export function listPlanned(ctx: Ctx, brandId: number, query: { from?: string; t
     params.push(startOfDay(addDays(query.to, 1), brand.timezone))
   }
   if (query.status?.length) {
-    where.push(`status IN (${query.status.map(() => '?').join(',')})`)
+    // '직접 게시 대기'는 글 상태가 아니라도(예: 다른 계정이 실패해 '부분 실패') 직접 게시할 계정이 남은 글을 모두 고른다.
+    const manualLeft = query.status.includes('manual') ? " OR EXISTS (SELECT 1 FROM post_targets mt WHERE mt.post_id = posts.id AND mt.status = 'manual')" : ''
+    where.push(`(status IN (${query.status.map(() => '?').join(',')})${manualLeft})`)
     params.push(...query.status)
   }
   const limit = Math.min(1000, Math.max(1, query.limit ?? 500))
@@ -121,16 +123,18 @@ export function listPlanned(ctx: Ctx, brandId: number, query: { from?: string; t
   return hydrate(ctx, rows)
 }
 
+/** 다가오는 예약. 직접 게시(네이버 블로그)를 기다리는 글은 사용자가 할 일이 남아 있어 시각과 상관없이 앞에 둔다. */
 export function upcomingPosts(ctx: Ctx, brandId: number, limit = 5): PlannedPost[] {
   return hydrate(ctx, ctx.db.all<PostDbRow>(
-    "SELECT * FROM posts WHERE brand_id = ? AND status IN ('scheduled','publishing') AND scheduled_at >= ? ORDER BY scheduled_at LIMIT ?",
+    `SELECT * FROM posts WHERE brand_id = ? AND (EXISTS (SELECT 1 FROM post_targets mt WHERE mt.post_id = posts.id AND mt.status = 'manual') OR (status IN ('scheduled','publishing') AND scheduled_at >= ?))
+     ORDER BY EXISTS (SELECT 1 FROM post_targets mt WHERE mt.post_id = posts.id AND mt.status = 'manual') DESC, scheduled_at LIMIT ?`,
     brandId, Date.now() - 10 * MINUTE, limit,
   ))
 }
 
 // ───────────── 입력 정리·검사 ─────────────
 
-const PLANNED_STATUSES = ['draft', 'scheduled', 'publishing', 'published', 'partial', 'failed'] as const
+export const PLANNED_STATUSES = ['draft', 'scheduled', 'publishing', 'manual', 'published', 'partial', 'failed'] as const
 
 export function parseStatuses(value: unknown): PlannedStatus[] | undefined {
   if (typeof value !== 'string' || !value) return undefined
@@ -168,10 +172,6 @@ export function normalizeInput(raw: PlannedPostInput): PlannedPostInput {
   }
 }
 
-/** 게시할 문구(링크가 본문에 없으면 끝에 붙인다. 게시할 때도 똑같이 붙인다) */
-export function composedText(text: string, link: string): string {
-  return link && !text.includes(link) ? `${text}\n\n${link}`.trim() : text
-}
 
 /**
  * 게시물 검사. strict(예약·게시)면 네트워크 규칙 위반이 오류이고,
@@ -223,6 +223,13 @@ export async function validatePlanned(ctx: Ctx, brandId: number, raw: PlannedPos
     if (info.mediaRequired === 'any' && input.media.length === 0) rule(`${info.label}에는 사진이나 동영상이 꼭 필요합니다.`, id)
     if (input.media.length > info.maxMedia) rule(`${info.label}은 첨부를 ${info.maxMedia}개까지 올릴 수 있습니다.`, id)
     if (account.network === 'instagram' && input.link) warning('Instagram 본문의 링크는 눌리지 않습니다. 스마트 링크(프로필 링크)를 함께 쓰세요.', id)
+    if (isManualNetwork(account.network)) {
+      // 블로그 글은 제목이 필요하다: 문구의 첫 줄이 제목, 나머지가 본문이다.
+      const { title, body } = splitTitleBody(text)
+      if (!title) rule(`${who}: 첫 줄이 제목이 됩니다. 첫 줄에 제목을 써 주세요.`, id)
+      if (!body.trim()) rule(`${who}: 둘째 줄부터 본문이 됩니다. 제목 아래에 본문을 써 주세요.`, id)
+      if (input.media.length > 0) warning(`${info.label}에는 사진이 복사되지 않으니 복사 화면에서 받아 네이버 글쓰기에 직접 넣으세요.`, id)
+    }
     if (account.mode === 'live' && account.network === 'bluesky') {
       if (videos.length) rule('Bluesky 동영상 게시는 아직 지원하지 않습니다. 사진만 올려 주세요.', id)
       for (const image of images) {
@@ -252,7 +259,7 @@ export async function savePlanned(ctx: Ctx, brandId: number, raw: PlannedPostInp
     if (options.id) {
       const existing = postRow(ctx, options.id)
       if (existing.brand_id !== brandId) throw new AppError(404, '이 브랜드의 게시물이 아닙니다.')
-      if (['publishing', 'published', 'partial'].includes(existing.status)) {
+      if (['publishing', 'manual', 'published', 'partial'].includes(existing.status)) {
         throw new AppError(409, '이미 게시가 시작된 게시물은 고칠 수 없습니다. 복제해서 새로 만들어 주세요.')
       }
       ctx.db.run(
@@ -324,9 +331,12 @@ export async function publishNow(ctx: Ctx, id: number, actor: string): Promise<P
   if (post.status === 'publishing') throw new AppError(409, '이미 게시 중입니다.')
   if (post.status === 'published') throw new AppError(409, '이미 모든 계정에 게시된 글입니다.')
   if (post.targets.length === 0) throw new AppError(400, '게시할 계정이 없습니다. 계정을 먼저 골라 주세요.')
+  // 직접 게시 대기(manual) 계정은 이미 넘겨진 상태라 다시 올리지 않는다. 남은 계정이 그것뿐이면 할 일이 없다.
+  const remaining = post.targets.filter((t) => t.status !== 'published' && t.status !== 'manual')
+  if (remaining.length === 0) throw new AppError(409, '직접 게시를 기다리는 계정만 남았습니다. 네이버에 발행한 뒤 게시 완료를 눌러 주세요.')
   const issues = await validatePlanned(ctx, post.brand_id, {
     text: post.text, media: post.media, link: post.link, status: 'draft', scheduled_at: null,
-    account_ids: post.targets.filter((t) => t.status !== 'published').map((t) => t.account_id),
+    account_ids: remaining.map((t) => t.account_id),
     overrides: Object.fromEntries(post.targets.filter((t) => t.text_override).map((t) => [String(t.account_id), t.text_override as string])),
   }, { strict: true })
   const errors = issues.filter((issue) => issue.level === 'error')
@@ -357,6 +367,13 @@ async function publishTarget(ctx: Ctx, targetId: number) {
   const text = target.text_override ?? post.text
   try {
     if (account.status === 'paused') throw new ConnectorError('계정이 일시정지 상태라 게시하지 않았습니다.')
+    if (account.mode === 'manual') {
+      // 직접 게시(네이버 블로그): 공식 글쓰기 API가 없어 어디에도 접속하지 않는다.
+      // 사용자가 복사 화면에서 붙여넣고 발행한 뒤 '게시 완료'를 누를 때까지 기다린다.
+      ctx.db.run("UPDATE post_targets SET status = 'manual', error = '', next_attempt_at = NULL WHERE id = ?", targetId)
+      refreshPostStatus(ctx, post.id)
+      return
+    }
     let result: { externalId: string; url: string }
     if (account.mode === 'demo') {
       result = demoPublish(ctx, account, { text: composedText(text, post.link), media, link: post.link, targetId }, now)
@@ -393,20 +410,101 @@ async function publishTarget(ctx: Ctx, targetId: number) {
   refreshPostStatus(ctx, post.id)
 }
 
-/** 계정별 결과를 모아 게시물 상태를 정한다. */
-function refreshPostStatus(ctx: Ctx, postId: number) {
+/**
+ * 계정별 상태를 모아 게시물 상태를 정한다. 우선순위:
+ * 1. 대기·게시 중인 계정이 있으면 publishing
+ * 2. 실패한 계정이 있으면 partial(게시됐거나 직접 게시 대기인 계정이 있을 때) 또는 failed
+ *    — 직접 게시 대기가 남아 있어도 실패를 먼저 보여 '다시 시도'를 놓치지 않게 한다.
+ *    직접 게시 대기 계정은 게시 결과 화면에서 계정별로 따로 보인다.
+ * 3. 직접 게시 대기 계정이 있으면 manual
+ * 4. 모두 게시됐으면 published
+ */
+export function postStatusOf(statuses: TargetStatus[]): PlannedStatus {
+  if (statuses.some((s) => s === 'pending' || s === 'publishing')) return 'publishing'
+  const failed = statuses.filter((s) => s === 'failed').length
+  const manual = statuses.filter((s) => s === 'manual').length
+  const ok = statuses.filter((s) => s === 'published').length
+  if (statuses.length === 0) return 'failed'
+  if (failed > 0) return ok + manual > 0 ? 'partial' : 'failed'
+  if (manual > 0) return 'manual'
+  return 'published'
+}
+
+const STATUS_ACTIONS: Partial<Record<PlannedStatus, string>> = {
+  published: '게시 완료',
+  partial: '일부 계정 게시 실패',
+  failed: '게시 실패',
+  manual: '직접 게시 대기',
+}
+
+/** 계정별 결과를 모아 게시물 상태를 정한다. 계정을 지운 뒤에도 부른다(sync.ts). */
+export function refreshPostStatus(ctx: Ctx, postId: number, actor = '예약 게시') {
   const post = postRow(ctx, postId)
   if (post.status === 'draft' || post.status === 'scheduled') return
   const targets = ctx.db.all<{ status: TargetStatus; published_at: number | null }>('SELECT status, published_at FROM post_targets WHERE post_id = ?', postId)
-  const busy = targets.some((t) => t.status === 'pending' || t.status === 'publishing')
-  const ok = targets.filter((t) => t.status === 'published').length
-  const status: PlannedStatus = busy ? 'publishing' : targets.length === 0 || ok === 0 ? 'failed' : ok === targets.length ? 'published' : 'partial'
+  const status = postStatusOf(targets.map((t) => t.status))
+  const busy = status === 'publishing'
   const publishedAt = targets.reduce<number | null>((max, t) => (t.published_at && (!max || t.published_at > max) ? t.published_at : max), null)
   ctx.db.run('UPDATE posts SET status = ?, published_at = ?, updated_at = ? WHERE id = ?', status, publishedAt, Date.now(), postId)
   if (status !== post.status && !busy) {
-    const action = status === 'published' ? '게시 완료' : status === 'partial' ? '일부 계정 게시 실패' : '게시 실패'
-    logActivity(ctx, '예약 게시', action, excerpt(post.text), post.brand_id)
+    logActivity(ctx, actor, STATUS_ACTIONS[status] ?? '게시 상태 변경', excerpt(post.text), post.brand_id)
   }
+}
+
+// ───────────── 직접 게시(네이버 블로그) ─────────────
+
+function manualTarget(ctx: Ctx, targetId: number): TargetDbRow & { mode: string } {
+  const target = ctx.db.get<TargetDbRow & { mode: string }>(
+    'SELECT t.*, a.network, a.handle, a.mode FROM post_targets t JOIN accounts a ON a.id = t.account_id WHERE t.id = ?',
+    targetId,
+  )
+  if (!target) throw new AppError(404, `게시 대상(${targetId})을 찾을 수 없습니다.`)
+  if (target.mode !== 'manual') throw new AppError(400, '직접 게시 계정(네이버 블로그)의 대상만 직접 게시 완료로 표시할 수 있습니다.')
+  return target
+}
+
+/**
+ * 사용자가 네이버에 직접 발행한 뒤 '게시 완료'를 누르면 부른다. 올림은 네이버에 접속해 확인하지 않고
+ * 사용자의 표시를 그대로 기록한다. url은 선택이며, 있으면 네이버 블로그 주소여야 한다.
+ */
+export function markManualDone(ctx: Ctx, targetId: number, rawUrl: string | undefined, actor: string): PlannedPost {
+  const target = manualTarget(ctx, targetId)
+  if (target.status === 'published') throw new AppError(409, '이미 게시 완료로 표시한 계정입니다.')
+  if (target.status !== 'manual') throw new AppError(409, '직접 게시를 기다리는 계정이 아닙니다. 먼저 게시하거나 예약 시각이 되기를 기다려 주세요.')
+  const url = (rawUrl ?? '').trim()
+  if (url && (url.length > 2000 || !isNaverBlogPostUrl(url))) {
+    throw new AppError(400, '게시 주소는 https://blog.naver.com/ 또는 https://m.blog.naver.com/ 으로 시작해야 합니다.')
+  }
+  const now = Date.now()
+  const changed = ctx.db.run(
+    "UPDATE post_targets SET status = 'published', url = ?, published_at = ?, error = '' WHERE id = ? AND status = 'manual'",
+    url, now, targetId,
+  ).changes
+  if (!changed) throw new AppError(409, '다른 곳에서 먼저 상태가 바뀌었습니다. 화면을 새로 고쳐 주세요.')
+  const post = postRow(ctx, target.post_id)
+  logActivity(ctx, actor, '직접 게시 완료', `${NETWORKS[target.network].label} ${target.handle} · ${excerpt(target.text_override ?? post.text)}`, post.brand_id)
+  refreshPostStatus(ctx, post.id, actor)
+  return getPlanned(ctx, post.id)
+}
+
+/** 실수로 '게시 완료'를 눌렀을 때 되돌린다. 다시 직접 게시 대기가 된다. */
+export function undoManualDone(ctx: Ctx, targetId: number, actor: string): PlannedPost {
+  const target = manualTarget(ctx, targetId)
+  if (target.status !== 'published') throw new AppError(409, '게시 완료로 표시된 계정만 되돌릴 수 있습니다.')
+  const changed = ctx.db.run("UPDATE post_targets SET status = 'manual', url = '', published_at = NULL WHERE id = ? AND status = 'published'", targetId).changes
+  if (!changed) throw new AppError(409, '다른 곳에서 먼저 상태가 바뀌었습니다. 화면을 새로 고쳐 주세요.')
+  const post = postRow(ctx, target.post_id)
+  logActivity(ctx, actor, '직접 게시 완료 취소', `${NETWORKS[target.network].label} ${target.handle} · ${excerpt(target.text_override ?? post.text)}`, post.brand_id)
+  refreshPostStatus(ctx, post.id, actor)
+  return getPlanned(ctx, post.id)
+}
+
+/** 게시물 id와 계정 id로 대상 id를 찾는다(MCP 도구용). */
+export function targetIdOf(ctx: Ctx, postId: number, accountId: number): number {
+  postRow(ctx, postId)
+  const id = ctx.db.value<number>('SELECT id FROM post_targets WHERE post_id = ? AND account_id = ?', postId, accountId)
+  if (!id) throw new AppError(404, `게시물(${postId})에 계정(${accountId})이 없습니다.`)
+  return id
 }
 
 /** 스케줄러가 30초마다 부른다: 예약 시각이 된 글을 올리고, 실패한 글을 다시 시도한다. */

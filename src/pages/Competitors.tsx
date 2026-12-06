@@ -5,7 +5,7 @@ import type { Competitor, CompetitorComparison, CompetitorPost, CompetitorRow, I
 import { ChartCard, LineChart, RankBars } from '../charts.tsx'
 import type { LineSeries, TableView } from '../charts.tsx'
 import {
-  NETWORKS, NETWORK_IDS, POST_KIND_LABELS, compact, dayLabel, num, pct, qs, relativeTime, seriesColor, signed, useAction,
+  COMPETITOR_NETWORK_IDS, NETWORKS, POST_KIND_LABELS, compact, dayLabel, num, pct, qs, relativeTime, seriesColor, signed, useAction,
   useApi, useBrand, useRange, zonedParts,
 } from '../lib.ts'
 import type { Network } from '../lib.ts'
@@ -513,14 +513,14 @@ function AddCompetitor({ defaultNetwork, onClose, onAdded }: {
       }
     >
       <form id="cmp-add-form" onSubmit={submit}>
-        <Field label="네트워크" htmlFor="cmp-network">
+        <Field label="네트워크" htmlFor="cmp-network" hint="네이버 블로그는 공개 지표를 가져올 공식 API가 없어 경쟁사 비교를 제공하지 않습니다.">
           <select
             id="cmp-network"
             className="select"
             value={network}
             onChange={(event) => setNetwork(event.target.value as Network)}
           >
-            {NETWORK_IDS.map((item) => (
+            {COMPETITOR_NETWORK_IDS.map((item) => (
               <option key={item} value={item}>{NETWORKS[item].label}</option>
             ))}
           </select>

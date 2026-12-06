@@ -31,7 +31,9 @@ import { handleMcpHttp } from './mcp.ts'
 import { MAX_UPLOAD, MEDIA_FILE, mimeOfFile, saveUpload } from './media.ts'
 import { NETWORK_IDS, POST_KINDS, isNetwork } from './networks.ts'
 import type { PostKind } from './networks.ts'
-import { deletePlanned, duplicatePlanned, getPlanned, listPlanned, parseStatuses, publishNow, savePlanned, upcomingPosts, validatePlanned } from './planner.ts'
+import {
+  deletePlanned, duplicatePlanned, getPlanned, listPlanned, markManualDone, parseStatuses, publishNow, savePlanned, undoManualDone, upcomingPosts, validatePlanned,
+} from './planner.ts'
 import { createReport, deleteReport, getReport, listReports, reportBrandId } from './reports.ts'
 import { addAccount, addCompetitor, removeAccount, removeCompetitor, setAccountStatus, syncAccount, syncCompetitor } from './sync.ts'
 import { isDateStr } from './time.ts'
@@ -52,7 +54,7 @@ const Schemas = {
     name: z.string().max(40), color: z.string().max(7), timezone: z.string().max(60), description: z.string().max(500), voice: z.string().max(2000),
   }).partial(),
   account: z.object({
-    network: z.enum(NETWORK_IDS), mode: z.enum(['demo', 'live']), handle: z.string().max(120), display_name: z.string().max(60).optional(),
+    network: z.enum(NETWORK_IDS), mode: z.enum(['demo', 'live', 'manual']), handle: z.string().max(120), display_name: z.string().max(60).optional(),
     credentials: z.record(z.string(), z.string().max(500)).optional(),
   }),
   accountPatch: z.object({ status: z.enum(['ok', 'paused']) }),
@@ -68,6 +70,7 @@ const Schemas = {
     labels: z.array(z.string().max(30)).max(10).optional(),
   }),
   competitor: z.object({ network: z.enum(NETWORK_IDS), handle: z.string().max(120) }),
+  manualDone: z.object({ url: z.string().max(2000).optional() }),
   reply: z.object({ text: z.string().max(5000) }),
   mark: z.object({ ids: z.array(ID).max(500), status: z.enum(['new', 'read', 'archived']) }),
   linkPage: z.object({
@@ -364,6 +367,9 @@ export function createApp(ctx: Ctx, options: { secureCookie: boolean }) {
   })
   api.post('/planned/:id/publish', async (c) => c.json(await publishNow(ctx, idParam(c), actor(c))))
   api.post('/planned/:id/duplicate', (c) => c.json(duplicatePlanned(ctx, idParam(c), actor(c))))
+  // 직접 게시(네이버 블로그): 사용자가 네이버에 직접 발행한 뒤 완료로 표시하거나, 잘못 누른 표시를 되돌린다.
+  api.post('/targets/:id/manual-done', async (c) => c.json(markManualDone(ctx, idParam(c), (await readBody(c, Schemas.manualDone)).url, actor(c))))
+  api.post('/targets/:id/manual-undo', (c) => c.json(undoManualDone(ctx, idParam(c), actor(c))))
   api.delete('/planned/:id', (c) => {
     deletePlanned(ctx, idParam(c), actor(c))
     return c.json({ ok: true })

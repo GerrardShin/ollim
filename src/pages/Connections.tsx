@@ -1,8 +1,8 @@
 import { useState } from 'react'
 import type { FormEvent } from 'react'
-import { AlertTriangle, CheckCircle2, Info, Pause, Play, Plug, RefreshCw, Trash2, XCircle } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, Hand, Info, Pause, Play, Plug, RefreshCw, Trash2, XCircle } from 'lucide-react'
 import type { AccountInput, AccountMode, AccountStatus, AccountSummary } from '../../server/types.ts'
-import { NETWORKS, NETWORK_IDS, dateTimeLabel, num, relativeTime, useAction, useBrand } from '../lib.ts'
+import { NETWORKS, NETWORK_IDS, dateTimeLabel, normalizeNaverBlogId, num, relativeTime, useAction, useBrand } from '../lib.ts'
 import type { Network } from '../lib.ts'
 import { AccountChip, Empty, ExternalLink, Field, Modal, NetworkIcon, PageHead, Segmented, confirmDialog } from '../ui.tsx'
 import './Connections.css'
@@ -62,6 +62,10 @@ export function ConnectionsPage() {
                     <span className="badge badge-good">
                       <CheckCircle2 /> 실제 연결
                     </span>
+                  ) : info.live === 'manual' ? (
+                    <span className="badge badge-accent">
+                      <Hand /> 직접 게시
+                    </span>
                   ) : (
                     <span className="badge">데모로 체험</span>
                   )}
@@ -79,9 +83,21 @@ export function ConnectionsPage() {
             올라가지 않고 올라간 것처럼만 기록됩니다. 공식 API 앱 등록이 끝난 네트워크부터 실제 연결을 차례로 지원합니다.
           </span>
         </div>
+        <div className="notice" style={{ marginTop: 8 }}>
+          <Hand size={16} />
+          <span>
+            <strong>직접 게시</strong>(네이버 블로그)는 공식 글쓰기 API가 없어 올림이 네이버에 접속하거나 로그인하지 않습니다. 올림에서 글을 쓰고 예약해 두면,
+            시각이 됐을 때 '직접 게시 대기'로 알려 드립니다. 복사 화면에서 제목·본문을 복사해 네이버에 붙여넣고 직접 발행한 뒤 '게시 완료'를 누르세요.
+          </span>
+        </div>
       </section>
 
-      {adding && <AddAccountModal network={adding} onClose={() => setAdding(null)} />}
+      {adding &&
+        (NETWORKS[adding].live === 'manual' ? (
+          <ManualAccountModal network={adding} onClose={() => setAdding(null)} />
+        ) : (
+          <AddAccountModal network={adding} onClose={() => setAdding(null)} />
+        ))}
     </>
   )
 }
@@ -115,6 +131,7 @@ function AccountRow({ account }: { account: AccountSummary }) {
   const remove = useAction()
   const busy = sync.isPending || toggle.isPending || remove.isPending
   const info = NETWORKS[account.network]
+  const manual = account.mode === 'manual'
 
   const disconnect = async () => {
     const ok = await confirmDialog({
@@ -131,8 +148,13 @@ function AccountRow({ account }: { account: AccountSummary }) {
       <div className="cn-who">
         <AccountChip
           account={account}
-          sub={`@${account.handle} · ${info.label}${account.mode === 'live' ? ' · 실제 연결' : ''}`}
+          sub={manual ? `blog.naver.com/${account.handle} · 직접 게시` : `@${account.handle} · ${info.label}${account.mode === 'live' ? ' · 실제 연결' : ''}`}
         />
+        {manual && (
+          <p className="tiny muted">
+            공식 API가 없어 지표·인박스는 제공하지 않습니다. 예약 시각이 되면 '직접 게시 대기'로 바뀌고, 플래너의 복사 화면에서 직접 발행합니다.
+          </p>
+        )}
         {account.status === 'error' && account.status_message && (
           <p className="cn-error">
             <AlertTriangle size={14} /> {account.status_message}
@@ -143,7 +165,11 @@ function AccountRow({ account }: { account: AccountSummary }) {
       <div className="cn-meta">
         <div>
           <div className="tiny muted">팔로워</div>
-          <div className="strong num" style={{ textAlign: 'left' }}>{num(account.followers)}</div>
+          {manual ? (
+            <div className="small muted">제공 안 함</div>
+          ) : (
+            <div className="strong num" style={{ textAlign: 'left' }}>{num(account.followers)}</div>
+          )}
         </div>
         <div>
           <div className="tiny muted">상태</div>
@@ -151,25 +177,31 @@ function AccountRow({ account }: { account: AccountSummary }) {
         </div>
         <div>
           <div className="tiny muted">마지막 동기화</div>
-          <div className="small" title={account.last_synced_at ? dateTimeLabel(account.last_synced_at, brand.timezone) : undefined}>
-            {account.last_synced_at ? relativeTime(account.last_synced_at) : '아직 없음'}
-          </div>
+          {manual ? (
+            <div className="small muted">제공 안 함</div>
+          ) : (
+            <div className="small" title={account.last_synced_at ? dateTimeLabel(account.last_synced_at, brand.timezone) : undefined}>
+              {account.last_synced_at ? relativeTime(account.last_synced_at) : '아직 없음'}
+            </div>
+          )}
         </div>
       </div>
       <div className="cn-actions">
-        {account.mode === 'live' && (
+        {(account.mode === 'live' || manual) && (
           <ExternalLink href={account.profile_url} className="small">
-            프로필
+            {manual ? '블로그' : '프로필'}
           </ExternalLink>
         )}
-        <button
-          className="btn btn-sm"
-          disabled={busy || account.status === 'paused'}
-          onClick={() => sync.mutate({ method: 'POST', path: `/accounts/${account.id}/sync`, done: '지표를 새로 가져왔습니다.' })}
-          title="지금 팔로워·게시물 지표를 가져옵니다"
-        >
-          <RefreshCw size={14} className={sync.isPending ? 'cn-spin' : undefined} /> {sync.isPending ? '가져오는 중…' : '동기화'}
-        </button>
+        {!manual && (
+          <button
+            className="btn btn-sm"
+            disabled={busy || account.status === 'paused'}
+            onClick={() => sync.mutate({ method: 'POST', path: `/accounts/${account.id}/sync`, done: '지표를 새로 가져왔습니다.' })}
+            title="지금 팔로워·게시물 지표를 가져옵니다"
+          >
+            <RefreshCw size={14} className={sync.isPending ? 'cn-spin' : undefined} /> {sync.isPending ? '가져오는 중…' : '동기화'}
+          </button>
+        )}
         {account.status === 'paused' ? (
           <button
             className="btn btn-sm"
@@ -192,6 +224,79 @@ function AccountRow({ account }: { account: AccountSummary }) {
         </button>
       </div>
     </div>
+  )
+}
+
+/** 직접 게시 계정(네이버 블로그) 추가: 블로그 아이디만 받는다. 비밀번호 같은 로그인 정보는 받지 않는다. */
+function ManualAccountModal({ network, onClose }: { network: Network; onClose: () => void }) {
+  const { brand } = useBrand()
+  const info = NETWORKS[network]
+  const [blogId, setBlogId] = useState('')
+  const [displayName, setDisplayName] = useState('')
+  const [error, setError] = useState('')
+  const add = useAction<AccountSummary>(() => onClose())
+  const cleaned = normalizeNaverBlogId(blogId)
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault()
+    if (!blogId.trim()) return setError('블로그 아이디를 적어 주세요.')
+    if (!cleaned) return setError('blog.naver.com/ 뒤의 글자(영문·숫자·_·-)만 적어 주세요.')
+    setError('')
+    const body: AccountInput = { network, mode: 'manual', handle: cleaned, ...(displayName.trim() && { display_name: displayName.trim() }) }
+    add.mutate({ method: 'POST', path: `/brands/${brand.id}/accounts`, body, done: `${info.label}를 추가했습니다.` })
+  }
+
+  return (
+    <Modal
+      title={
+        <span className="row">
+          <NetworkIcon network={network} size={24} /> {info.label} 추가
+        </span>
+      }
+      onClose={onClose}
+      footer={
+        <>
+          <button className="btn" onClick={onClose}>취소</button>
+          <button className="btn btn-primary" type="submit" form="cn-manual-form" disabled={add.isPending}>
+            {add.isPending ? '추가 중…' : '블로그 추가'}
+          </button>
+        </>
+      }
+    >
+      <form id="cn-manual-form" onSubmit={submit} className="stack lg">
+        <div className="notice">
+          <Hand size={16} />
+          <span>
+            네이버 블로그는 <strong>공식 글쓰기 API가 없어</strong> 올림이 네이버에 접속하거나 로그인하지 않습니다. 올림은 글을 예약·정리해 두고, 시각이 되면
+            '직접 게시 대기'로 알려 드립니다. 복사 화면에서 제목·본문을 복사해 네이버에 붙여넣고 직접 발행해 주세요.
+          </span>
+        </div>
+        <Field
+          label="블로그 아이디"
+          htmlFor="cn-naver-id"
+          hint={cleaned ? `블로그 주소: blog.naver.com/${cleaned}` : 'blog.naver.com/ 뒤의 글자입니다. 블로그 주소를 그대로 붙여넣어도 됩니다.'}
+        >
+          <input
+            id="cn-naver-id"
+            className="input"
+            autoComplete="off"
+            spellCheck={false}
+            placeholder="my_blog"
+            value={blogId}
+            aria-invalid={!!error}
+            onChange={(event) => setBlogId(event.target.value)}
+          />
+        </Field>
+        <Field label="표시 이름 (선택)" htmlFor="cn-naver-name">
+          <input id="cn-naver-name" className="input" placeholder={brand.name} value={displayName} onChange={(event) => setDisplayName(event.target.value)} />
+        </Field>
+        <div className="notice warning">
+          <AlertTriangle size={16} />
+          <span>네이버 비밀번호는 필요하지 않고 넣을 곳도 없습니다. 지표·인박스·경쟁사 비교는 네이버 블로그에서 제공하지 않습니다.</span>
+        </div>
+        {error && <p className="field-error" role="alert">{error}</p>}
+      </form>
+    </Modal>
   )
 }
 

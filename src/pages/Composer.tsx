@@ -6,20 +6,20 @@ import type { ReactNode } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
 import {
-  AlertTriangle, CalendarClock, CheckCircle2, Clock, Copy, FileEdit, Film, ImagePlus, Info, Loader2, RefreshCw, Send,
+  AlertTriangle, CalendarClock, CheckCircle2, Clock, Copy, Download, FileEdit, Film, Hand, ImagePlus, Info, Loader2, RefreshCw, Send,
   Sparkles, Trash2, Undo2, Wand2, X, XCircle,
 } from 'lucide-react'
 import type {
-  AccountAnalytics, AccountSummary, ComposeResult, ID, MediaItem, Millis, PlannedPost, PlannedPostInput, SaveResult,
+  AccountAnalytics, AccountSummary, ComposeResult, ID, MediaItem, Millis, PlannedPost, PlannedPostInput, PostTarget, SaveResult,
   TargetStatus, ValidationIssue,
 } from '../../server/types.ts'
 import { offsetLabel } from '../../server/time.ts'
 import {
-  NETWORKS, WEEKDAYS_KO, accountOf, addDays, countChars, dateTimeLabel, hourLabel, num, qs, request, toLocalInput, todayIn,
-  uploadFile, useBrand, zonedParts, zonedToUtc,
+  NETWORKS, WEEKDAYS_KO, accountOf, addDays, composedText, countChars, dateTimeLabel, hashtagsInOrder, hourLabel, isNaverBlogPostUrl, naverWriteUrl, num,
+  qs, request, splitTitleBody, toLocalInput, todayIn, uploadFile, useBrand, zonedParts, zonedToUtc,
 } from '../lib.ts'
 import { toast } from '../toast.ts'
-import { AccountChip, AccountPicker, ExternalLink, Field, Modal, NetworkIcon, Spinner, StatusBadge, confirmDialog } from '../ui.tsx'
+import { AccountChip, AccountPicker, ExternalLink, Field, Modal, NetworkIcon, Spinner, StatusBadge, confirmDialog, copyText } from '../ui.tsx'
 import './Composer.css'
 
 type Tab = 'common' | ID
@@ -35,6 +35,7 @@ interface Snapshot {
 const TARGET_STATUS: Record<TargetStatus, { label: string; className: string; icon: ReactNode }> = {
   pending: { label: '대기', className: 'badge', icon: <Clock /> },
   publishing: { label: '게시 중', className: 'badge badge-accent', icon: <Loader2 /> },
+  manual: { label: '직접 게시 대기', className: 'badge badge-serious', icon: <Hand /> },
   published: { label: '게시됨', className: 'badge badge-good', icon: <CheckCircle2 /> },
   failed: { label: '실패', className: 'badge badge-critical', icon: <XCircle /> },
 }
@@ -71,8 +72,14 @@ function nextOccurrence(weekday: number, hour: number, now: number, timeZone: st
 function publishSummary(post: PlannedPost): { text: string; tone: 'info' | 'error' } {
   const ok = post.targets.filter((t) => t.status === 'published').length
   const failed = post.targets.filter((t) => t.status === 'failed').length
+  const manual = post.targets.filter((t) => t.status === 'manual').length
   if (post.status === 'published') return { text: `${ok}개 계정에 게시했습니다.`, tone: 'info' }
-  if (post.status === 'partial') return { text: `${ok}개 계정은 게시했고 ${failed}개는 실패했습니다. 계정별 오류를 확인해 주세요.`, tone: 'error' }
+  if (post.status === 'manual') {
+    return { text: `${ok ? `${ok}개 계정에 게시했습니다. ` : ''}네이버 블로그 ${manual}개는 직접 게시 대기입니다. 복사 화면에서 붙여넣고 발행해 주세요.`, tone: 'info' }
+  }
+  if (post.status === 'partial') {
+    return { text: `${ok}개 계정은 게시했고 ${failed}개는 실패했습니다.${manual ? ` 직접 게시 대기 ${manual}개도 남아 있습니다.` : ''} 계정별 결과를 확인해 주세요.`, tone: 'error' }
+  }
   if (post.status === 'failed') return { text: '게시하지 못했습니다. 계정별 오류를 확인해 주세요.', tone: 'error' }
   return { text: '게시를 시작했습니다. 잠시 후 결과가 표시됩니다.', tone: 'info' }
 }
@@ -145,6 +152,7 @@ export function Composer({ post, defaultAt, live, onSaved, onReplace, onClose }:
 
   const selected = accountIds.map((id) => accountOf(brand, id)).filter((a): a is AccountSummary => !!a)
   const demoAccounts = selected.filter((account) => account.mode === 'demo')
+  const manualAccounts = selected.filter((account) => account.mode === 'manual')
   const linkText = link.trim()
 
   const scheduledAt: Millis | null = (() => {
@@ -319,8 +327,10 @@ export function Composer({ post, defaultAt, live, onSaved, onReplace, onClose }:
 
   // ── 추천 시간 ──
   async function suggestTime() {
-    if (selected.length === 0) {
-      toast('추천 시간을 보려면 계정을 먼저 골라 주세요.', 'error')
+    // 직접 게시 계정(네이버 블로그)은 반응 기록이 없어 추천 근거에서 뺀다.
+    const measured = selected.filter((account) => account.mode !== 'manual')
+    if (measured.length === 0) {
+      toast(selected.length === 0 ? '추천 시간을 보려면 계정을 먼저 골라 주세요.' : '네이버 블로그는 반응 기록이 없어 추천 시간을 계산할 수 없습니다.', 'error')
       return
     }
     setSuggesting(true)
@@ -328,7 +338,7 @@ export function Composer({ post, defaultAt, live, onSaved, onReplace, onClose }:
       const to = todayIn(tz)
       const from = addDays(to, -29)
       const results = await Promise.all(
-        selected.map((account) => request<AccountAnalytics>('GET', `/accounts/${account.id}/analytics${qs({ from, to })}`)),
+        measured.map((account) => request<AccountAnalytics>('GET', `/accounts/${account.id}/analytics${qs({ from, to })}`)),
       )
       const slots = new Map<string, { weekday: number; hour: number; score: number }>()
       for (const result of results) {
@@ -439,6 +449,7 @@ export function Composer({ post, defaultAt, live, onSaved, onReplace, onClose }:
           <>
             선택한 계정 {selected.length}개에 바로 올라갑니다.
             {demoAccounts.length > 0 && ' 데모 계정은 실제로 올라가지 않고 결과만 기록됩니다.'}
+            {manualAccounts.length > 0 && ' 네이버 블로그는 자동으로 올라가지 않고 직접 게시 대기가 되며, 복사 화면이 열립니다.'}
           </>
         ),
         confirmLabel: '지금 게시',
@@ -575,7 +586,13 @@ export function Composer({ post, defaultAt, live, onSaved, onReplace, onClose }:
           </>
         }
       >
-        <ResultView post={current} />
+        <ResultView
+          post={current}
+          onUpdate={(updated) => {
+            setCurrent(updated)
+            void client.invalidateQueries()
+          }}
+        />
       </Modal>
     )
   }
@@ -645,6 +662,15 @@ export function Composer({ post, defaultAt, live, onSaved, onReplace, onClose }:
                 </span>
               </div>
             )}
+            {manualAccounts.length > 0 && (
+              <div className="notice" style={{ marginTop: 10 }}>
+                <Hand size={16} />
+                <span>
+                  네이버 블로그({manualAccounts.map((a) => a.handle).join(', ')})는 공식 API가 없어 자동으로 올라가지 않습니다. 게시 시각이 되면 '직접 게시 대기'가 되고,
+                  게시 결과 화면에서 제목·본문을 복사해 네이버에 직접 발행합니다.
+                </span>
+              </div>
+            )}
           </section>
 
           <section className="cp-section">
@@ -699,6 +725,7 @@ export function Composer({ post, defaultAt, live, onSaved, onReplace, onClose }:
                     </div>
                   </div>
                 )}
+                {manualAccounts.some((account) => !ownText(account.id).trim()) && <BlogTitleHint text={composedText(text, linkText)} />}
               </>
             ) : (
               <>
@@ -733,6 +760,7 @@ export function Composer({ post, defaultAt, live, onSaved, onReplace, onClose }:
                     {NETWORKS[tabAccount.network].label}는 {num(NETWORKS[tabAccount.network].maxChars)}자까지 올릴 수 있습니다. 지금 {num(counterOf(tabAccount).count)}자입니다.
                   </div>
                 )}
+                {tabAccount.mode === 'manual' && <BlogTitleHint text={composedText(effectiveText(tabAccount.id), linkText)} />}
               </>
             )}
 
@@ -1059,17 +1087,62 @@ function ImprovePanel({ busy, target, onSubmit, onCancel }: {
   )
 }
 
+/** 작성기 안내: 네이버 블로그는 첫 줄이 제목, 나머지가 본문이다. */
+function BlogTitleHint({ text }: { text: string }) {
+  const { title, body } = splitTitleBody(text)
+  return (
+    <div className="cp-blog-hint">
+      <NetworkIcon network="naver_blog" size={14} />
+      <span>
+        네이버 블로그는 <strong>첫 줄이 제목</strong>, 둘째 줄부터 본문입니다.{' '}
+        {title ? (
+          <>
+            제목: <span className="cp-blog-title">{title}</span>
+          </>
+        ) : (
+          <span className="cp-blog-missing">첫 줄에 제목을 써 주세요.</span>
+        )}
+        {title && !body.trim() && <span className="cp-blog-missing"> 제목 아래에 본문을 써 주세요.</span>}
+      </span>
+    </div>
+  )
+}
+
 /** 게시가 끝났거나 진행 중인 글: 계정별 결과 */
-function ResultView({ post }: { post: PlannedPost }) {
+function ResultView({ post, onUpdate }: { post: PlannedPost; onUpdate: (post: PlannedPost) => void }) {
   const { brand } = useBrand()
   const tz = brand.timezone
   const hasDemo = post.targets.some((target) => accountOf(brand, target.account_id)?.mode === 'demo')
+  const manualTargets = post.targets.filter((target) => target.status === 'manual')
+  const [undoing, setUndoing] = useState<ID | null>(null)
+
+  async function undoManual(targetId: ID) {
+    const ok = await confirmDialog({
+      title: '게시 완료 표시를 되돌릴까요?',
+      message: '다시 직접 게시 대기가 됩니다. 네이버에 올린 글은 그대로 남아 있습니다.',
+      confirmLabel: '되돌리기',
+    })
+    if (!ok) return
+    setUndoing(targetId)
+    try {
+      onUpdate(await request<PlannedPost>('POST', `/targets/${targetId}/manual-undo`))
+      toast('게시 완료 표시를 되돌렸습니다.')
+    } catch (error) {
+      toast((error as Error).message, 'error')
+    } finally {
+      setUndoing(null)
+    }
+  }
   return (
     <div className="stack lg">
       <div className="row wrap">
         <StatusBadge status={post.status} />
         <span className="muted small">
-          {post.published_at ? `${dateTimeLabel(post.published_at, tz)} 게시` : post.scheduled_at ? `${dateTimeLabel(post.scheduled_at, tz)} 예정` : ''}
+          {post.published_at
+            ? `${dateTimeLabel(post.published_at, tz)} 게시`
+            : post.scheduled_at
+              ? `${dateTimeLabel(post.scheduled_at, tz)} ${post.status === 'manual' ? '게시 시각 · 직접 발행을 기다리는 중' : '예정'}`
+              : ''}
         </span>
         {post.source === 'mcp' && <span className="badge">MCP로 만든 글</span>}
         {post.source === 'ai' && <span className="badge">AI로 만든 글</span>}
@@ -1139,9 +1212,15 @@ function ResultView({ post }: { post: PlannedPost }) {
                       (target.url && !demo ? (
                         <ExternalLink href={target.url}>올라간 글 보기</ExternalLink>
                       ) : (
-                        <span className="muted small">{demo ? '데모 기록' : '게시됨'}</span>
+                        <span className="muted small">{demo ? '데모 기록' : account?.mode === 'manual' ? '직접 게시 완료' : '게시됨'}</span>
                       ))}
+                    {target.status === 'manual' && <span className="small cp-manual-text">아래 복사 화면에서 직접 발행해 주세요.</span>}
                     {target.published_at && <div className="tiny muted">{dateTimeLabel(target.published_at, tz)}</div>}
+                    {target.status === 'published' && account?.mode === 'manual' && (
+                      <button type="button" className="link-btn small" disabled={undoing !== null} onClick={() => void undoManual(target.id)}>
+                        {undoing === target.id ? '되돌리는 중…' : '게시 완료 되돌리기'}
+                      </button>
+                    )}
                     {target.error && <div className="small" style={{ color: 'var(--critical-text)' }}>{target.error}</div>}
                     {target.status === 'pending' && !target.error && <span className="muted small">차례를 기다리는 중</span>}
                   </td>
@@ -1152,6 +1231,9 @@ function ResultView({ post }: { post: PlannedPost }) {
           </tbody>
         </table>
       </div>
+      {manualTargets.map((target) => (
+        <ManualPublishPanel key={target.id} post={post} target={target} onUpdate={onUpdate} />
+      ))}
       {(post.note || post.labels.length > 0) && (
         <div className="small muted">
           {post.labels.length > 0 && <div>라벨: {post.labels.join(', ')}</div>}
@@ -1159,5 +1241,156 @@ function ResultView({ post }: { post: PlannedPost }) {
         </div>
       )}
     </div>
+  )
+}
+
+/**
+ * 직접 게시 복사 화면(네이버 블로그). 올림은 네이버에 접속하지 않는다:
+ * 사용자가 제목·본문을 복사해 네이버 글쓰기에 붙여넣고 직접 발행한 뒤 '게시 완료'를 누른다.
+ */
+function ManualPublishPanel({ post, target, onUpdate }: { post: PlannedPost; target: PostTarget; onUpdate: (post: PlannedPost) => void }) {
+  const { brand } = useBrand()
+  const account = accountOf(brand, target.account_id)
+  const full = composedText(target.text_override ?? post.text, post.link)
+  const { title, body } = splitTitleBody(full)
+  const tags = hashtagsInOrder(full)
+  const images = post.media
+  const [url, setUrl] = useState('')
+  const [urlError, setUrlError] = useState('')
+  const [status, setStatus] = useState('')
+  const [saving, setSaving] = useState(false)
+  const id = `cp-manual-${target.id}`
+  // AI로 쓴 글(앱 안의 AI·MCP로 연결한 AI)이거나 사진이 있으면 네이버의 'AI 활용 설정' 안내를 띄운다.
+  const aiText = post.source === 'ai' || post.source === 'mcp'
+
+  async function copy(text: string, what: string) {
+    const ok = await copyText(text)
+    // 받침이 있으면 '을', 없으면 '를'(제목을·본문을·태그를)
+    const last = what.charCodeAt(what.length - 1)
+    const object = `${what}${last >= 0xac00 && last <= 0xd7a3 && (last - 0xac00) % 28 === 0 ? '를' : '을'}`
+    setStatus(ok ? `${object} 복사했습니다. 네이버 글쓰기에 붙여넣어 주세요.` : `${object} 복사하지 못했습니다. 위 글을 직접 선택해 복사해 주세요.`)
+    if (!ok) toast('복사하지 못했습니다. 직접 선택해 복사해 주세요.', 'error')
+  }
+
+  async function done() {
+    const trimmed = url.trim()
+    if (trimmed && !isNaverBlogPostUrl(trimmed)) {
+      setUrlError('https://blog.naver.com/ 또는 https://m.blog.naver.com/ 으로 시작하는 주소만 넣을 수 있습니다.')
+      return
+    }
+    setUrlError('')
+    setSaving(true)
+    try {
+      const updated = await request<PlannedPost>('POST', `/targets/${target.id}/manual-done`, trimmed ? { url: trimmed } : {})
+      toast('게시 완료로 표시했습니다.')
+      onUpdate(updated)
+    } catch (error) {
+      setUrlError((error as Error).message)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <section className="cp-manual" aria-labelledby={`${id}-title`}>
+      <div className="cp-manual-head">
+        <NetworkIcon network="naver_blog" size={22} />
+        <div className="grow">
+          <h3 id={`${id}-title`}>네이버 블로그에 직접 발행하기</h3>
+          <p className="tiny muted">
+            {account ? `${account.display_name || account.handle} · blog.naver.com/${account.handle}` : target.handle} — 올림은 네이버에 자동으로 올리지 않습니다.
+          </p>
+        </div>
+        <a className="btn btn-sm" href={naverWriteUrl(target.handle)} target="_blank" rel="noopener noreferrer">
+          네이버 글쓰기 열기 <span className="sr-only">(새 탭)</span>
+        </a>
+      </div>
+
+      <ol className="cp-manual-steps">
+        <li>
+          <div className="cp-manual-row">
+            <span className="cp-manual-label">제목</span>
+            <button type="button" className="btn btn-sm" onClick={() => void copy(title, '제목')} disabled={!title}>
+              <Copy size={14} /> 제목 복사
+            </button>
+          </div>
+          <div className="cp-manual-box" aria-label="제목 미리보기">{title || <span className="faint">(제목 없음)</span>}</div>
+        </li>
+        <li>
+          <div className="cp-manual-row">
+            <span className="cp-manual-label">본문</span>
+            <button type="button" className="btn btn-sm" onClick={() => void copy(body, '본문')} disabled={!body}>
+              <Copy size={14} /> 본문 복사
+            </button>
+          </div>
+          <div className="cp-manual-box cp-manual-body" tabIndex={0} aria-label="본문 미리보기">{body || <span className="faint">(본문 없음)</span>}</div>
+          <p className="tiny muted">문단과 빈 줄은 그대로 복사되고, 해시태그도 본문에 그대로 남습니다.</p>
+        </li>
+        {tags.length > 0 && (
+          <li>
+            <div className="cp-manual-row">
+              <span className="cp-manual-label">태그</span>
+              <button type="button" className="btn btn-sm" onClick={() => void copy(tags.map((tag) => `#${tag}`).join(' '), '태그')}>
+                <Copy size={14} /> 태그 복사
+              </button>
+            </div>
+            <div className="cp-manual-box">{tags.map((tag) => `#${tag}`).join(' ')}</div>
+            <p className="tiny muted">본문의 해시태그를 모은 것입니다. 네이버 글쓰기의 태그 칸에 넣을 때 쓰세요.</p>
+          </li>
+        )}
+        {images.length > 0 && (
+          <li>
+            <div className="cp-manual-row">
+              <span className="cp-manual-label">사진·영상 {images.length}개</span>
+            </div>
+            <p className="tiny muted">사진은 복사되지 않습니다. 받아서 네이버 글쓰기에 직접 넣어 주세요.</p>
+            <ul className="cp-manual-media">
+              {images.map((item, index) => (
+                <li key={`${item.url}-${index}`}>
+                  {item.kind === 'image' ? <img src={item.url} alt={item.alt || `첨부 사진 ${index + 1}`} /> : <span className="cp-manual-video"><Film size={16} /></span>}
+                  <a href={item.url} download={item.name ?? true} target="_blank" rel="noopener noreferrer">
+                    <Download size={13} /> {item.name ?? `${item.kind === 'image' ? '사진' : '영상'} ${index + 1}`} 받기
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </li>
+        )}
+      </ol>
+
+      {(aiText || images.length > 0) && (
+        <div className="notice warning">
+          <Info size={16} />
+          <span>
+            {aiText
+              ? 'AI로 쓴 글입니다. 네이버 글쓰기의 \'AI 활용 설정\'을 체크해 주세요.'
+              : 'AI로 만든 사진이 있다면 네이버 글쓰기의 \'AI 활용 설정\'을 체크해 주세요.'}
+          </span>
+        </div>
+      )}
+
+      <div className="cp-manual-done">
+        <Field label="게시 주소 (선택)" htmlFor={`${id}-url`} error={urlError || undefined} hint="발행한 글의 주소를 넣어 두면 게시 결과에서 바로 열 수 있습니다.">
+          <input
+            id={`${id}-url`}
+            className="input"
+            type="url"
+            inputMode="url"
+            placeholder={`https://blog.naver.com/${target.handle}/…`}
+            value={url}
+            aria-invalid={!!urlError}
+            onChange={(event) => {
+              setUrl(event.target.value)
+              setUrlError('')
+            }}
+          />
+        </Field>
+        <button type="button" className="btn btn-primary" onClick={() => void done()} disabled={saving}>
+          {saving ? <Spinner size={14} /> : <CheckCircle2 size={15} />} 게시 완료
+        </button>
+      </div>
+      {/* 복사 결과 알림. 화면 읽기 프로그램도 읽도록 늘 그려 두고 글만 바꾼다. */}
+      <p className="tiny cp-manual-status" role="status" aria-live="polite">{status}</p>
+    </section>
   )
 }

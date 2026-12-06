@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { ReactNode } from 'react'
 import {
-  AlertTriangle, Check, CheckCircle2, CircleDashed, Clock, Copy, ExternalLink as ExternalIcon, FileEdit, Loader2, RefreshCw, X, XCircle,
+  AlertTriangle, Check, CheckCircle2, CircleDashed, Clock, Copy, ExternalLink as ExternalIcon, FileEdit, Hand, Loader2, RefreshCw, X, XCircle,
 } from 'lucide-react'
-import { siBluesky, siFacebook, siInstagram, siPinterest, siThreads, siTiktok, siX, siYoutube } from 'simple-icons'
+import { siBluesky, siFacebook, siInstagram, siNaver, siPinterest, siThreads, siTiktok, siX, siYoutube } from 'simple-icons'
 import type { AccountSummary, ID, PlannedStatus } from '../server/types.ts'
 import { NETWORKS, PLANNED_STATUS_LABELS, RANGE_PRESETS, rangeLabel, useRange } from './lib.ts'
 import type { Network, RangePreset } from './lib.ts'
@@ -20,6 +20,7 @@ const ICON_PATHS: Partial<Record<Network, string>> = {
   youtube: siYoutube.path,
   bluesky: siBluesky.path,
   pinterest: siPinterest.path,
+  naver_blog: siNaver.path,
 }
 
 const DARK_BRANDS = new Set<Network>(['x', 'threads', 'tiktok'])
@@ -66,6 +67,14 @@ export function DemoBadge() {
   )
 }
 
+export function ManualBadge() {
+  return (
+    <span className="badge badge-manual" title="공식 글쓰기 API가 없어 올림은 글을 준비만 하고, 붙여넣기와 발행은 사용자가 직접 합니다.">
+      직접 게시
+    </span>
+  )
+}
+
 /** 계정 표시: 아바타(+네트워크 배지) · 이름 · @핸들 */
 export function AccountChip({ account, sub, size = 36 }: { account: AccountSummary; sub?: ReactNode; size?: number }) {
   return (
@@ -74,6 +83,7 @@ export function AccountChip({ account, sub, size = 36 }: { account: AccountSumma
       <span className="who">
         <strong>
           {account.display_name || account.handle} {account.mode === 'demo' && <DemoBadge />}
+          {account.mode === 'manual' && <ManualBadge />}
         </strong>
         <span>{sub ?? `@${account.handle} · ${NETWORKS[account.network].label}`}</span>
       </span>
@@ -257,7 +267,7 @@ export function AccountSelect({ accounts, value, onChange, allLabel }: {
       {accounts.map((account) => (
         <option key={account.id} value={account.id}>
           {NETWORKS[account.network].label} · @{account.handle}
-          {account.mode === 'demo' ? ' (데모)' : ''}
+          {account.mode === 'demo' ? ' (데모)' : account.mode === 'manual' ? ' (직접 게시)' : ''}
         </option>
       ))}
     </select>
@@ -301,6 +311,7 @@ const STATUS_STYLE: Record<PlannedStatus, { className: string; icon: ReactNode }
   draft: { className: 'badge', icon: <FileEdit /> },
   scheduled: { className: 'badge badge-accent', icon: <Clock /> },
   publishing: { className: 'badge badge-accent', icon: <Loader2 /> },
+  manual: { className: 'badge badge-serious', icon: <Hand /> },
   published: { className: 'badge badge-good', icon: <CheckCircle2 /> },
   partial: { className: 'badge badge-warning', icon: <AlertTriangle /> },
   failed: { className: 'badge badge-critical', icon: <XCircle /> },
@@ -317,6 +328,37 @@ export function StatusBadge({ status }: { status: PlannedStatus }) {
   )
 }
 
+/**
+ * 글을 클립보드에 복사한다. navigator.clipboard를 쓸 수 없으면(http 주소, 권한 거부 등)
+ * 보이지 않는 입력칸에 넣고 선택한 뒤 execCommand('copy')로 대신한다. 성공하면 true.
+ */
+export async function copyText(text: string): Promise<boolean> {
+  try {
+    if (!navigator.clipboard) throw new Error('클립보드 API 없음')
+    await navigator.clipboard.writeText(text)
+    return true
+  } catch {
+    const active = document.activeElement as HTMLElement | null
+    const area = document.createElement('textarea')
+    area.value = text
+    area.setAttribute('readonly', '')
+    area.style.position = 'fixed'
+    area.style.top = '0'
+    area.style.left = '-9999px'
+    document.body.appendChild(area)
+    area.select()
+    let ok = false
+    try {
+      ok = document.execCommand('copy')
+    } catch {
+      ok = false
+    }
+    area.remove()
+    active?.focus?.()
+    return ok
+  }
+}
+
 export function CopyButton({ text, label = '복사', className = 'btn btn-sm' }: { text: string; label?: string; className?: string }) {
   const [copied, setCopied] = useState(false)
   return (
@@ -324,11 +366,10 @@ export function CopyButton({ text, label = '복사', className = 'btn btn-sm' }:
       type="button"
       className={className}
       onClick={async () => {
-        try {
-          await navigator.clipboard.writeText(text)
+        if (await copyText(text)) {
           setCopied(true)
           setTimeout(() => setCopied(false), 1500)
-        } catch {
+        } else {
           toast('복사하지 못했습니다. 직접 선택해 복사해 주세요.', 'error')
         }
       }}

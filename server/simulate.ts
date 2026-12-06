@@ -29,7 +29,13 @@ interface Persona {
 const h = (pairs: [number, number][]) => pairs.map(([value, weight]) => ({ value, weight }))
 const k = (pairs: [PostKind, number][]) => pairs.map(([value, weight]) => ({ value, weight }))
 
-const PERSONAS: Record<Network, Persona> = {
+/**
+ * 가상 데이터를 만드는 네트워크. 직접 게시 네트워크(네이버 블로그)는 지표를 제공하지 않으므로
+ * 체험 모드에서도 가상 팔로워·게시물·인박스를 만들지 않는다.
+ */
+type SimNetwork = Exclude<Network, 'naver_blog'>
+
+const PERSONAS: Record<SimNetwork, Persona> = {
   instagram: { growth: 0.0022, postsPerWeek: 4, reachRate: 0.32, likeRate: 0.075, baseImpressions: 0.08, kinds: k([['image', 4], ['carousel', 3], ['reel', 4], ['story', 1]]), hours: h([[8, 1], [12, 3], [13, 2], [15, 1], [18, 2], [19, 4], [20, 4], [21, 3], [22, 1]]) },
   facebook: { growth: 0.0008, postsPerWeek: 3, reachRate: 0.12, likeRate: 0.04, baseImpressions: 0.05, kinds: k([['image', 4], ['link', 3], ['text', 2], ['video', 2]]), hours: h([[9, 2], [10, 1], [12, 4], [13, 3], [16, 1], [19, 3], [20, 2]]) },
   threads: { growth: 0.004, postsPerWeek: 6, reachRate: 0.45, likeRate: 0.06, baseImpressions: 0.1, kinds: k([['text', 6], ['image', 3], ['carousel', 1]]), hours: h([[8, 2], [11, 1], [12, 3], [15, 1], [21, 4], [22, 4], [23, 2]]) },
@@ -42,7 +48,7 @@ const PERSONAS: Record<Network, Persona> = {
 }
 
 /** 이 네트워크에 계정을 처음 만들 때 쓰는 팔로워 규모 */
-export const DEFAULT_FOLLOWERS: Record<Network, number> = {
+const DEFAULT_FOLLOWERS: Record<SimNetwork, number> = {
   instagram: 9800, facebook: 4200, threads: 2600, x: 2100, linkedin: 3400, tiktok: 7200, youtube: 1900, bluesky: 850, pinterest: 5100,
 }
 
@@ -56,7 +62,13 @@ const KIND_EFFECT: Record<PostKind, { reach: number; engagement: number }> = {
   link: { reach: 0.75, engagement: 0.7 },
 }
 
+/** 이 네트워크에 계정을 처음 만들 때 쓰는 팔로워 규모. 직접 게시 네트워크는 0 */
+export function defaultFollowers(network: Network): number {
+  return network === 'naver_blog' ? 0 : DEFAULT_FOLLOWERS[network]
+}
+
 function personaFor(network: Network, key: string): Persona {
+  if (network === 'naver_blog') throw new Error('직접 게시 네트워크에는 가상 데이터를 만들지 않습니다.')
   const random = seeded('persona', key)
   const base = PERSONAS[network]
   return {
@@ -308,7 +320,7 @@ export function advanceDemoAccount(ctx: Ctx, account: AccountRow, now = Date.now
   const brand = getBrand(ctx, account.brand_id)
   const last = ctx.db.value<string>('SELECT MAX(date) FROM account_daily WHERE account_id = ?', account.id)
   if (!last) {
-    simulateAccountHistory(ctx, account, account.followers || DEFAULT_FOLLOWERS[account.network], 90, now)
+    simulateAccountHistory(ctx, account, account.followers || defaultFollowers(account.network), 90, now)
     return
   }
   const persona = personaFor(account.network, `${account.id}|${account.handle}`)
@@ -419,7 +431,7 @@ function generateInbox(ctx: Ctx, account: AccountRow, date: string, timeZone: st
 function competitorTarget(ctx: Ctx, competitor: CompetitorRow): number {
   const random = seeded('rival', competitor.network, competitor.handle)
   const mine = ctx.db.value<number>('SELECT AVG(followers) FROM accounts WHERE brand_id = ? AND network = ?', competitor.brand_id, competitor.network)
-  return Math.round((mine || DEFAULT_FOLLOWERS[competitor.network]) * between(random, 0.45, 2.3))
+  return Math.round((mine || defaultFollowers(competitor.network)) * between(random, 0.45, 2.3))
 }
 
 function generateCompetitorDay(ctx: Ctx, competitor: CompetitorRow, persona: Persona, pool: ContentPool, timeZone: string, date: string, previous: number, now: number): number {

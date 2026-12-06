@@ -6,7 +6,10 @@ import type {
 } from '../server/types.ts'
 import { toast } from './toast.ts'
 
-export { NETWORKS, NETWORK_IDS, POST_KIND_LABELS, countChars, extractHashtags, profileUrl } from '../server/networks.ts'
+export {
+  COMPETITOR_NETWORK_IDS, NETWORKS, NETWORK_IDS, POST_KIND_LABELS, composedText, countChars, extractHashtags, hashtagsInOrder, isManualNetwork, isNaverBlogPostUrl,
+  naverWriteUrl, normalizeNaverBlogId, profileUrl, splitTitleBody,
+} from '../server/networks.ts'
 export type { Network, NetworkInfo, PostKind } from '../server/networks.ts'
 export { WEEKDAYS_KO, addDays, dateRange, daysBetween, parseDateTime, todayIn, zonedParts, zonedToUtc } from '../server/time.ts'
 
@@ -120,6 +123,11 @@ export function useBrand(): BrandContextValue {
 const BRAND_KEY = 'ollim-brand'
 export const savedBrandId = () => Number(localStorage.getItem(BRAND_KEY)) || null
 export const saveBrandId = (id: ID) => localStorage.setItem(BRAND_KEY, String(id))
+
+/** 지표를 모으는 계정(분석·인박스·리포트용). 직접 게시 계정(네이버 블로그)은 지표가 없어 뺀다. */
+export function metricAccounts(brand: Brand): AccountSummary[] {
+  return brand.accounts.filter((account) => account.mode !== 'manual')
+}
 
 export function accountOf(brand: Brand, id: ID | null | undefined): AccountSummary | undefined {
   return brand.accounts.find((account) => account.id === id)
@@ -314,6 +322,7 @@ export const PLANNED_STATUS_LABELS: Record<PlannedStatus, string> = {
   draft: '초안',
   scheduled: '예약됨',
   publishing: '게시 중',
+  manual: '직접 게시 대기',
   published: '게시됨',
   partial: '일부 실패',
   failed: '실패',

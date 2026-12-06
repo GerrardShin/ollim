@@ -47,12 +47,13 @@ test('키가 없거나 틀리면 401', async () => {
   assert.match(response.headers.get('www-authenticate') ?? '', /Bearer/)
 })
 
-test('쓰기 키는 도구 19개, 읽기 키는 조회 도구 11개만 보인다', async () => {
+test('쓰기 키는 도구 20개, 읽기 키는 조회 도구 11개만 보인다', async () => {
   const writer = await httpClient(writeKey)
   const reader = await httpClient(readKey)
   const all = (await writer.listTools()).tools
   const readable = (await reader.listTools()).tools
-  assert.equal(all.length, 19)
+  // 쓰기 도구 9개: 게시물 만들기·고치기·지금 게시·직접 게시 완료 표시·지우기, 답장, 인박스 상태, 경쟁사 추가, 리포트
+  assert.equal(all.length, 20)
   assert.equal(readable.length, 11)
   assert.ok(!readable.some((t) => t.name === 'create_post'))
   assert.ok(all.find((t) => t.name === 'delete_post')?.annotations?.destructiveHint)
@@ -141,7 +142,7 @@ test('stdio MCP: 데모 데이터로 실행하고, --read-only면 쓰기 도구�
     return client
   }
   const client = await connect([])
-  assert.equal((await client.listTools()).tools.length, 19)
+  assert.equal((await client.listTools()).tools.length, 20)
   const brands = JSON.parse(textOf(await client.callTool({ name: 'list_brands', arguments: {} })))
   assert.equal(brands[0].name, '카페 모락')
   await client.close()

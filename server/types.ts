@@ -16,9 +16,9 @@
 // PATCH  /brands/:id  Partial<BrandInput>    → Brand
 // DELETE /brands/:id
 //
-// POST   /brands/:id/accounts  AccountInput  → AccountSummary
+// POST   /brands/:id/accounts  AccountInput  → AccountSummary   (네이버 블로그는 mode:'manual', handle에 블로그 아이디만. 자격 증명은 받지 않는다)
 // PATCH  /accounts/:id {status:'ok'|'paused'} → AccountSummary
-// POST   /accounts/:id/sync                  → AccountSummary   (지금 지표 가져오기)
+// POST   /accounts/:id/sync                  → AccountSummary   (지금 지표 가져오기. 직접 게시 계정은 지표를 제공하지 않아 400)
 // DELETE /accounts/:id
 //
 // GET    /brands/:id/overview?from&to        → BrandOverview
@@ -29,13 +29,15 @@
 // POST   /brands/:id/planned  PlannedPostInput → SaveResult
 // POST   /brands/:id/planned/validate  PlannedPostInput → ValidationIssue[]
 // PATCH  /planned/:id  PlannedPostInput      → SaveResult
-// POST   /planned/:id/publish                → PlannedPost     (즉시 게시)
+// POST   /planned/:id/publish                → PlannedPost     (즉시 게시. 직접 게시 계정(네이버 블로그)은 API 호출 없이 '직접 게시 대기'(manual)가 된다)
 // POST   /planned/:id/duplicate              → PlannedPost     (초안으로 복제)
+// POST   /targets/:id/manual-done {url?}     → PlannedPost     (직접 게시 대기인 계정을 게시 완료로 표시. url은 https://blog.naver.com/ 또는 https://m.blog.naver.com/ 주소만)
+// POST   /targets/:id/manual-undo            → PlannedPost     (직접 게시 완료 표시를 되돌려 다시 '직접 게시 대기'로)
 // DELETE /planned/:id
 // POST   /media  (multipart: file)           → MediaItem       (이미지·영상 올리기, 최대 50MB)
 //
 // GET    /brands/:id/competitors?network&from&to → CompetitorComparison
-// POST   /brands/:id/competitors {network,handle} → Competitor
+// POST   /brands/:id/competitors {network,handle} → Competitor  (직접 게시 네트워크(네이버 블로그)는 공개 지표가 없어 400)
 // POST   /competitors/:id/sync               → Competitor
 // DELETE /competitors/:id
 //
@@ -179,7 +181,11 @@ export interface Brand extends BrandInput {
   accounts: AccountSummary[]
 }
 
-export type AccountMode = 'demo' | 'live'
+/**
+ * demo = 체험용 가상 계정, live = 공식 API로 연결한 실제 계정,
+ * manual = 직접 게시 계정(네이버 블로그). 자격 증명을 받지 않고, 올림은 글을 준비만 하며 발행은 사용자가 직접 한다.
+ */
+export type AccountMode = 'demo' | 'live' | 'manual'
 export type AccountStatus = 'ok' | 'error' | 'paused'
 
 export interface AccountSummary {
@@ -203,7 +209,7 @@ export interface AccountInput {
   mode: AccountMode
   handle: string
   display_name?: string
-  /** live 연결에 쓰는 비밀값. Bluesky는 { appPassword, service? } */
+  /** live 연결에 쓰는 비밀값. Bluesky는 { appPassword, service? }. manual(네이버 블로그)은 받지 않는다 */
   credentials?: Record<string, string>
 }
 
@@ -261,7 +267,7 @@ export interface BrandOverview {
   accounts: AccountOverview[]
   /** 브랜드 전체 일별 참여 합계 */
   engagement: Point[]
-  /** 다가오는 예약 게시물(최대 5개) */
+  /** 다가오는 예약 게시물(최대 5개). 직접 게시 대기(manual) 글이 있으면 앞에 온다 */
   upcoming: PlannedPost[]
   /** 기간 중 참여가 가장 많은 게시물(최대 5개) */
   top_posts: NetworkPost[]
@@ -348,8 +354,13 @@ export interface PostList {
 
 // ─ 플래너 ─
 
-export type PlannedStatus = 'draft' | 'scheduled' | 'publishing' | 'published' | 'partial' | 'failed'
-export type TargetStatus = 'pending' | 'publishing' | 'published' | 'failed'
+/**
+ * 게시물 전체 상태. manual = 직접 게시(네이버 블로그)를 기다리는 계정이 남아 있고 실패한 계정은 없음.
+ * 실패한 계정이 있으면 직접 게시 대기가 남아 있어도 partial·failed가 앞선다(다시 시도가 먼저 보이게).
+ */
+export type PlannedStatus = 'draft' | 'scheduled' | 'publishing' | 'manual' | 'published' | 'partial' | 'failed'
+/** 계정별 상태. manual = 직접 게시 대기(사용자가 복사해 붙여넣고 발행한 뒤 '게시 완료'를 눌러야 published가 된다) */
+export type TargetStatus = 'pending' | 'publishing' | 'manual' | 'published' | 'failed'
 
 export interface MediaItem {
   /** 올림 서버 주소(/media/…) 또는 외부 URL */

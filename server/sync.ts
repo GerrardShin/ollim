@@ -5,10 +5,11 @@ import { ConnectorError } from './connectors/types.ts'
 import type { PostSnapshot, ProfileSnapshot } from './connectors/types.ts'
 import { AppError, getAccount, getBrand, getCompetitor, isHttpUrl, logActivity, toAccountSummary, toCompetitor } from './domain.ts'
 import type { AccountRow, CompetitorRow, Ctx } from './domain.ts'
-import { NETWORKS, isNetwork, normalizeHandle } from './networks.ts'
+import { NETWORKS, isManualNetwork, isNetwork, normalizeHandle, normalizeNaverBlogId } from './networks.ts'
 import type { Network } from './networks.ts'
+import { refreshPostStatus } from './planner.ts'
 import { seeded } from './random.ts'
-import { DEFAULT_FOLLOWERS, advanceDemoAccount, advanceDemoCompetitor, simulateAccountHistory } from './simulate.ts'
+import { advanceDemoAccount, advanceDemoCompetitor, defaultFollowers, simulateAccountHistory } from './simulate.ts'
 import { DAY, HOUR, MINUTE, todayIn } from './time.ts'
 import type { AccountInput, AccountSummary, Competitor } from './types.ts'
 
@@ -31,6 +32,31 @@ export async function addAccount(ctx: Ctx, brandId: number, input: AccountInput,
   const info = NETWORKS[network]
   const now = Date.now()
   let id: number
+
+  // 직접 게시 네트워크(네이버 블로그)는 실제 모드·체험 모드 모두 같은 방식(manual)으로만 추가한다.
+  if (isManualNetwork(network) !== (input.mode === 'manual')) {
+    throw new AppError(400, isManualNetwork(network)
+      ? `${info.label}은 공식 글쓰기 API가 없어 직접 게시 방식(mode: manual)으로만 추가할 수 있습니다.`
+      : `직접 게시 방식(manual)은 ${info.label}에 쓸 수 없습니다.`)
+  }
+
+  if (input.mode === 'manual') {
+    // 비밀번호 같은 자격 증명은 받지도, 저장하지도 않는다(올림은 네이버에 접속하지 않는다).
+    if (input.credentials && Object.keys(input.credentials).length > 0) {
+      throw new AppError(400, `${info.label}은 비밀번호 같은 로그인 정보를 받지 않습니다. 블로그 아이디만 넣어 주세요.`)
+    }
+    const blogId = normalizeNaverBlogId(input.handle ?? '')
+    if (!blogId) throw new AppError(400, '블로그 아이디는 blog.naver.com/ 뒤의 글자(영문·숫자·_·-)만 넣어 주세요.')
+    if (ctx.db.get('SELECT 1 FROM accounts WHERE brand_id = ? AND network = ? AND handle = ?', brandId, network, blogId)) {
+      throw new AppError(409, `이미 추가된 블로그입니다: ${blogId}`)
+    }
+    id = ctx.db.run(
+      "INSERT INTO accounts (brand_id, network, mode, handle, display_name, created_at) VALUES (?, ?, 'manual', ?, ?, ?)",
+      brandId, network, blogId, (input.display_name ?? '').trim().slice(0, 60) || brand.name, now,
+    ).lastId
+    logActivity(ctx, actor, '직접 게시 계정 추가', `${info.label} ${blogId}`, brandId)
+    return toAccountSummary(getAccount(ctx, id))
+  }
 
   if (input.mode === 'live') {
     const connector = liveConnector(network)
@@ -67,7 +93,7 @@ export async function addAccount(ctx: Ctx, brandId: number, input: AccountInput,
       brandId, network, handle, (input.display_name ?? '').trim().slice(0, 60) || brand.name, now,
     ).lastId
     const random = seeded('new-demo', brandId, network, handle)
-    simulateAccountHistory(ctx, getAccount(ctx, id), Math.round(DEFAULT_FOLLOWERS[network] * (0.6 + random() * 0.9)))
+    simulateAccountHistory(ctx, getAccount(ctx, id), Math.round(defaultFollowers(network) * (0.6 + random() * 0.9)))
     logActivity(ctx, actor, '데모 계정 추가', `${info.label} @${handle}`, brandId)
   }
   return toAccountSummary(getAccount(ctx, id))
@@ -76,6 +102,8 @@ export async function addAccount(ctx: Ctx, brandId: number, input: AccountInput,
 /** 실제 계정의 프로필·게시물·알림을 가져와 저장하고, 데모 계정은 빠진 날짜를 채운다. */
 export async function syncAccount(ctx: Ctx, accountId: number, now = Date.now()): Promise<AccountSummary> {
   const account = getAccount(ctx, accountId)
+  // 직접 게시 계정은 공식 API가 없어 지표를 가져오지 않는다. 계정 상태는 건드리지 않는다(오류로 만들지 않는다).
+  if (account.mode === 'manual') throw new AppError(400, `${NETWORKS[account.network].label}은 공식 API가 없어 지표 동기화를 제공하지 않습니다.`)
   if (account.status === 'paused') throw new AppError(409, '일시정지된 계정은 동기화하지 않습니다. 먼저 다시 켜 주세요.')
   if (account.mode === 'demo') {
     advanceDemoAccount(ctx, account, now)
@@ -154,11 +182,21 @@ export function setAccountStatus(ctx: Ctx, accountId: number, status: 'ok' | 'pa
 
 export function removeAccount(ctx: Ctx, accountId: number, actor: string) {
   const account = getAccount(ctx, accountId)
+  // 직접 게시 대기·일부 실패 글 중 이 계정이 들어 있던 글은 지운 뒤 상태를 다시 계산한다
+  // (예: 남은 직접 게시 대기 계정을 지우면 그 글이 '직접 게시 대기'에 멈춰 있지 않게).
+  const affected = ctx.db.all<{ post_id: number }>(
+    "SELECT DISTINCT t.post_id FROM post_targets t JOIN posts p ON p.id = t.post_id WHERE t.account_id = ? AND p.status IN ('manual','partial')",
+    accountId,
+  )
   ctx.db.tx(() => {
     ctx.db.run('DELETE FROM accounts WHERE id = ?', accountId)
+    for (const { post_id } of affected) {
+      // 남은 대상이 없으면 다시 계산하지 않는다(빈 목록은 '실패'로 계산돼 실패 기록이 남는다). 아래에서 초안으로 돌린다.
+      if (ctx.db.value<number>('SELECT COUNT(*) FROM post_targets WHERE post_id = ?', post_id)) refreshPostStatus(ctx, post_id, actor)
+    }
     // 대상 계정이 모두 사라진 미게시 글은 초안으로 돌린다.
     ctx.db.run(
-      `UPDATE posts SET status = 'draft' WHERE brand_id = ? AND status IN ('scheduled','failed')
+      `UPDATE posts SET status = 'draft' WHERE brand_id = ? AND status IN ('scheduled','failed','manual','partial')
        AND NOT EXISTS (SELECT 1 FROM post_targets t WHERE t.post_id = posts.id)`,
       account.brand_id,
     )
@@ -194,6 +232,7 @@ function applyPublic(ctx: Ctx, competitor: CompetitorRow, profile: ProfileSnapsh
 export async function addCompetitor(ctx: Ctx, brandId: number, network: Network, rawHandle: string, actor: string): Promise<Competitor> {
   getBrand(ctx, brandId)
   if (!isNetwork(network)) throw new AppError(400, '지원하지 않는 네트워크입니다.')
+  if (isManualNetwork(network)) throw new AppError(400, `${NETWORKS[network].label}은 공개 지표를 가져올 공식 API가 없어 경쟁사 비교를 제공하지 않습니다.`)
   let handle = checkHandle(rawHandle)
   const count = ctx.db.value<number>('SELECT COUNT(*) FROM competitors WHERE brand_id = ?', brandId) ?? 0
   if (count >= MAX_COMPETITORS) throw new AppError(400, `경쟁사는 브랜드마다 ${MAX_COMPETITORS}개까지 추적할 수 있습니다.`)
@@ -257,7 +296,7 @@ export async function syncDue(ctx: Ctx, now = Date.now()) {
   running = true
   try {
     const accounts = ctx.db.all<AccountRow>(
-      `SELECT * FROM accounts WHERE status != 'paused' AND (last_synced_at IS NULL
+      `SELECT * FROM accounts WHERE status != 'paused' AND mode != 'manual' AND (last_synced_at IS NULL
          OR (mode = 'live' AND last_synced_at < ?) OR (mode = 'demo' AND last_synced_at < ?))`,
       now - 30 * MINUTE, now - HOUR,
     )

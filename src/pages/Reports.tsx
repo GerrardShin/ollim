@@ -5,7 +5,7 @@ import { AlertTriangle, ArrowLeft, CheckCircle2, FileText, Lightbulb, Plus, Prin
 import type { ID, Insight, ReportData, ReportInput, ReportSummary } from '../../server/types.ts'
 import { BarChart, ChartCard, LineChart, StatTile } from '../charts.tsx'
 import {
-  NETWORKS, POST_KIND_LABELS, compact, dateTimeLabel, dayLabel, num, pct, rangeLabel, relativeTime, signed, useAction, useApi, useBrand,
+  NETWORKS, POST_KIND_LABELS, compact, dateTimeLabel, dayLabel, metricAccounts, num, pct, rangeLabel, relativeTime, signed, useAction, useApi, useBrand,
   useRange,
 } from '../lib.ts'
 import { AccountChip, AccountPicker, Empty, Field, Modal, NetworkIcon, PageHead, Pending, confirmDialog } from '../ui.tsx'
@@ -35,7 +35,7 @@ export function ReportsPage() {
         title="리포트"
         sub="기간을 정해 성과를 한 문서로 정리합니다. 인쇄하거나 PDF로 저장해 공유할 수 있습니다."
         actions={
-          <button className="btn btn-primary" onClick={() => setCreating(true)} disabled={brand.accounts.length === 0}>
+          <button className="btn btn-primary" onClick={() => setCreating(true)} disabled={metricAccounts(brand).length === 0}>
             <Plus size={16} /> 리포트 만들기
           </button>
         }
@@ -48,7 +48,7 @@ export function ReportsPage() {
             icon={<FileText size={22} />}
             title="아직 만든 리포트가 없습니다"
             action={
-              brand.accounts.length > 0 ? (
+              metricAccounts(brand).length > 0 ? (
                 <button className="btn btn-primary" onClick={() => setCreating(true)}>
                   <Plus size={16} /> 첫 리포트 만들기
                 </button>
@@ -126,7 +126,7 @@ function CreateReportModal({ onClose }: { onClose: () => void }) {
   const [title, setTitle] = useState(`${Number(range.to.slice(5, 7))}월 성과 리포트`)
   const [from, setFrom] = useState(range.from)
   const [to, setTo] = useState(range.to)
-  const [accountIds, setAccountIds] = useState<ID[]>(brand.accounts.map((account) => account.id))
+  const [accountIds, setAccountIds] = useState<ID[]>(metricAccounts(brand).map((account) => account.id))
   const [ai, setAi] = useState(state.ai.available)
   const [error, setError] = useState('')
   const create = useAction<ReportSummary>((report) => {
@@ -174,7 +174,7 @@ function CreateReportModal({ onClose }: { onClose: () => void }) {
           <div className="row between">
             <span className="label">계정</span>
             <span className="row">
-              <button type="button" className="link-btn small" onClick={() => setAccountIds(brand.accounts.map((account) => account.id))}>
+              <button type="button" className="link-btn small" onClick={() => setAccountIds(metricAccounts(brand).map((account) => account.id))}>
                 모두 고르기
               </button>
               <button type="button" className="link-btn small" onClick={() => setAccountIds([])}>
@@ -182,7 +182,7 @@ function CreateReportModal({ onClose }: { onClose: () => void }) {
               </button>
             </span>
           </div>
-          <AccountPicker accounts={brand.accounts} selected={accountIds} onChange={setAccountIds} />
+          <AccountPicker accounts={metricAccounts(brand)} selected={accountIds} onChange={setAccountIds} />
         </div>
         <div className="field">
           <label className="check">

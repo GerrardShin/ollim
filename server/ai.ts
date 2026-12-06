@@ -9,7 +9,7 @@ import Anthropic from '@anthropic-ai/sdk'
 import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod'
 import { z } from 'zod'
 import { accountAnalytics, brandOverviewCore, listPosts } from './analytics.ts'
-import { AppError, accountOfBrand, brandAccounts, excerpt, getAccount, getBrand, logActivity } from './domain.ts'
+import { AppError, accountOfBrand, excerpt, getAccount, getBrand, logActivity, metricAccounts } from './domain.ts'
 import type { BrandRow, Ctx } from './domain.ts'
 import { inboxItem } from './inbox.ts'
 import { NETWORKS, POST_KIND_LABELS, countChars } from './networks.ts'
@@ -360,6 +360,8 @@ function limitNote(network: keyof typeof NETWORKS): string {
   const parts = [`최대 ${info.maxChars.toLocaleString('ko-KR')}자`]
   if (network === 'x') parts.push('한글·이모지는 2자로 셈')
   if (info.mediaRequired !== 'none') parts.push('사진·영상과 함께 올라감')
+  // 네이버 블로그는 첫 줄을 제목, 나머지를 본문으로 나눠 붙여넣는다.
+  if (info.live === 'manual') parts.push('블로그 글: 첫 줄은 제목 한 줄, 빈 줄 다음부터 문단을 나눈 본문')
   return parts.join(', ')
 }
 
@@ -473,7 +475,7 @@ function analyticsDigest(ctx: Ctx, brandId: number, range: Range, accountIds?: n
 
 export async function insights(ctx: Ctx, brandId: number, range: Range): Promise<InsightResult> {
   getBrand(ctx, brandId)
-  if (!brandAccounts(ctx, brandId).length) throw new AppError(400, '분석할 계정이 없습니다. 먼저 계정을 연결해 주세요.')
+  if (!metricAccounts(ctx, brandId).length) throw new AppError(400, '분석할 계정이 없습니다. 지표를 모으는 계정을 먼저 연결해 주세요(네이버 블로그는 지표를 제공하지 않습니다).')
   const digest = analyticsDigest(ctx, brandId, range)
   const prompt = `기간: ${range.from} ~ ${range.to}\n\n<data>\n${JSON.stringify(digest)}\n</data>\n\n이 데이터로 인사이트를 3~5개 써 주세요.`
   const result = await ask(ctx, { system: INSIGHT_SYSTEM, prompt, schema: InsightSchema, effort: 'medium' })

@@ -23,6 +23,18 @@
   white-space: nowrap;
 }
 
+.pl-waiting svg {
+  color: var(--serious-text);
+}
+
+.pl-manual-note {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 4px;
+  color: var(--serious-text);
+}
+
 /* ───── 월 달력: 칸 사이 1px 틈을 테두리처럼 쓴다 ───── */
 
 .pl-scroll {
@@ -198,6 +210,15 @@
   border-left-color: var(--warning);
 }
 
+/* 직접 게시 대기(네이버 블로그): 사용자가 할 일이 남은 상태 */
+.pl-st-manual {
+  border-left-color: var(--serious);
+}
+
+.pl-st-manual .pl-st-icon {
+  color: var(--serious-text);
+}
+
 .pl-st-failed {
   border-left-color: var(--critical);
 }
@@ -341,6 +362,10 @@
 
 .pl-card.pl-st-partial {
   border-left-color: var(--warning);
+}
+
+.pl-card.pl-st-manual {
+  border-left-color: var(--serious);
 }
 
 .pl-card.pl-st-failed {

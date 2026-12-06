@@ -121,6 +121,16 @@ export function brandAccounts(ctx: Ctx, brandId: number): AccountRow[] {
   return ctx.db.all<AccountRow>('SELECT * FROM accounts WHERE brand_id = ? ORDER BY id', brandId)
 }
 
+/** 지표(팔로워·게시물 반응)를 모으는 계정인지. 직접 게시 계정(네이버 블로그)은 지표를 제공하지 않아 분석에서 뺀다. */
+export function hasMetrics(account: { mode: AccountMode }): boolean {
+  return account.mode !== 'manual'
+}
+
+/** 분석·리포트·경쟁사 비교에 넣을 브랜드 계정(직접 게시 계정 제외) */
+export function metricAccounts(ctx: Ctx, brandId: number): AccountRow[] {
+  return brandAccounts(ctx, brandId).filter(hasMetrics)
+}
+
 export function toBrand(ctx: Ctx, row: BrandRow): Brand {
   return { ...row, accounts: brandAccounts(ctx, row.id).map(toAccountSummary) }
 }

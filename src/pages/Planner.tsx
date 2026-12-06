@@ -5,7 +5,7 @@ import { useMemo, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import {
-  AlertTriangle, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, Clock, Copy, FileEdit, Loader2, Plug, Plus, Trash2, XCircle,
+  AlertTriangle, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, Clock, Copy, FileEdit, Hand, Loader2, Plug, Plus, Trash2, XCircle,
 } from 'lucide-react'
 import type { DateStr, ID, Millis, PlannedPost, PlannedStatus, PostTarget } from '../../server/types.ts'
 import {
@@ -18,13 +18,14 @@ import { Composer } from './Composer.tsx'
 import './Planner.css'
 
 type View = 'month' | 'week' | 'list'
-type ListTab = 'scheduled' | 'draft' | 'failed' | 'published'
+type ListTab = 'scheduled' | 'manual' | 'draft' | 'failed' | 'published'
 
 const VIEW_KEY = 'ollim-planner-view'
 
 const STATUS_FILTERS: { id: string; label: string }[] = [
   { id: '', label: '모든 상태' },
   { id: 'scheduled,publishing', label: '예약됨' },
+  { id: 'manual', label: '직접 게시 대기' },
   { id: 'draft', label: '초안' },
   { id: 'published', label: '게시됨' },
   { id: 'partial,failed', label: '실패·일부 실패' },
@@ -32,6 +33,7 @@ const STATUS_FILTERS: { id: string; label: string }[] = [
 
 const LIST_TABS: { id: ListTab; label: string; status: string }[] = [
   { id: 'scheduled', label: '예약', status: 'scheduled,publishing' },
+  { id: 'manual', label: '직접 게시 대기', status: 'manual' },
   { id: 'draft', label: '초안', status: 'draft' },
   { id: 'failed', label: '실패', status: 'partial,failed' },
   { id: 'published', label: '게시됨', status: 'published' },
@@ -39,6 +41,7 @@ const LIST_TABS: { id: ListTab; label: string; status: string }[] = [
 
 const LIST_EMPTY: Record<ListTab, string> = {
   scheduled: '예약된 게시물이 없습니다',
+  manual: '직접 게시를 기다리는 글이 없습니다',
   draft: '저장한 초안이 없습니다',
   failed: '실패한 게시물이 없습니다',
   published: '최근 90일 동안 올림에서 게시한 글이 없습니다',
@@ -85,7 +88,7 @@ function weekSpan(cursor: DateStr) {
 
 /** 달력에 놓을 시각: 게시된 글은 실제 게시 시각, 아니면 예약 시각 */
 function postTime(post: PlannedPost): Millis | null {
-  if ((post.status === 'published' || post.status === 'partial') && post.published_at) return post.published_at
+  if ((post.status === 'published' || post.status === 'partial' || post.status === 'manual') && post.published_at) return post.published_at
   return post.scheduled_at ?? post.published_at
 }
 
@@ -123,6 +126,7 @@ function sortPosts(posts: PlannedPost[], order: 'time' | ListTab): PlannedPost[]
       return list.sort((a, b) => b.updated_at - a.updated_at)
     case 'failed':
     case 'published':
+    case 'manual':
       return list.sort((a, b) => time(b) - time(a))
     default:
       return list.sort((a, b) => time(a) - time(b))
@@ -135,6 +139,7 @@ function StatusIcon({ status }: { status: PlannedStatus }) {
     case 'draft': return <FileEdit {...props} />
     case 'scheduled': return <Clock {...props} />
     case 'publishing': return <Loader2 {...props} />
+    case 'manual': return <Hand {...props} />
     case 'published': return <CheckCircle2 {...props} />
     case 'partial': return <AlertTriangle {...props} />
     default: return <XCircle {...props} />
@@ -178,6 +183,9 @@ export function PlannerPage() {
   const planned = useApi<PlannedPost[]>(path)
   // 날짜를 정하지 않은 초안은 달력에 놓을 수 없으므로 따로 센다.
   const drafts = useApi<PlannedPost[]>(view === 'list' ? null : `/brands/${brand.id}/planned?status=draft`)
+  // 직접 게시(네이버 블로그)를 기다리는 글은 사용자가 할 일이 남은 글이라 기간과 상관없이 따로 알린다.
+  const waiting = useApi<PlannedPost[]>(view === 'list' && listTab === 'manual' ? null : `/brands/${brand.id}/planned?status=manual`)
+  const waitingCount = (waiting.data ?? []).filter((post) => matchesAccount(post, accountFilter)).length
 
   const posts = useMemo(
     () => sortPosts((planned.data ?? []).filter((post) => matchesAccount(post, accountFilter)), view === 'list' ? listTab : 'time'),
@@ -294,6 +302,22 @@ export function PlannerPage() {
         )}
         <AccountSelect accounts={brand.accounts} value={accountFilter} onChange={setAccountFilter} allLabel="모든 계정" />
       </div>
+
+      {waitingCount > 0 && !(view === 'list' && listTab === 'manual') && (
+        <div className="notice pl-undated pl-waiting" role="status">
+          <Hand size={16} />
+          <span>네이버 블로그에 직접 발행할 글이 {waitingCount}개 있습니다.</span>
+          <button
+            className="link-btn"
+            onClick={() => {
+              setListTab('manual')
+              setView('list')
+            }}
+          >
+            직접 게시 대기 보기
+          </button>
+        </div>
+      )}
 
       {view !== 'list' && undated.length > 0 && (
         <div className="notice pl-undated">
@@ -599,6 +623,11 @@ function ListView({ posts, tab, timeZone, onOpen, onDuplicate, onRemove }: {
                         {post.targets.find((target) => target.error)?.error ?? '일부 계정에 올리지 못했습니다.'}
                       </div>
                     ) : null}
+                    {post.targets.some((target) => target.status === 'manual') && (
+                      <div className="tiny pl-manual-note">
+                        <Hand size={12} aria-hidden="true" /> 네이버 블로그에 직접 발행할 차례입니다. 눌러서 복사 화면을 여세요.
+                      </div>
+                    )}
                   </td>
                   <td>
                     <StatusBadge status={post.status} />

@@ -7,8 +7,8 @@ import type {
 import { BarChart, ChartCard, Heatmap, LineChart, RankBars, StatTile } from '../charts.tsx'
 import type { LineSeries, TableView } from '../charts.tsx'
 import {
-  NETWORKS, POST_KIND_LABELS, WEEKDAYS_KO, accountOf, compact, dateTimeLabel, dayLabel, hourLabel, num, pct, qs, relativeTime,
-  seriesColor, shortDay, signed, useApi, useBrand, useRange,
+  NETWORKS, POST_KIND_LABELS, WEEKDAYS_KO, compact, dateTimeLabel, dayLabel, hourLabel, num, pct, qs, relativeTime,
+  metricAccounts, seriesColor, shortDay, signed, useApi, useBrand, useRange,
 } from '../lib.ts'
 import type { Network, PostKind } from '../lib.ts'
 import { AccountChip, AccountSelect, Empty, ExternalLink, PageHead, Pending, RangePicker, Segmented } from '../ui.tsx'
@@ -19,7 +19,9 @@ export function AnalyticsPage() {
   const { range } = useRange()
   const [params, setParams] = useSearchParams()
   const requested = Number(params.get('account'))
-  const account = accountOf(brand, requested) ?? brand.accounts[0]
+  // 직접 게시 계정(네이버 블로그)은 지표가 없어 분석 대상에서 뺀다.
+  const measured = metricAccounts(brand)
+  const account = measured.find((item) => item.id === requested) ?? measured[0]
   const accountId = account?.id ?? null
 
   // 주소의 계정이 없거나 다른 브랜드의 계정이면 지금 보이는 계정으로 맞춘다(뒤로 가기 기록은 남기지 않는다).
@@ -54,7 +56,7 @@ export function AnalyticsPage() {
       <PageHead title="분석" sub="계정 하나의 성과를 날짜·형식·시간대별로 자세히 살펴봅니다." />
       <div className="toolbar">
         <AccountSelect
-          accounts={brand.accounts}
+          accounts={measured}
           value={account.id}
           onChange={(id) => {
             if (id !== null) setParams({ account: String(id) })
