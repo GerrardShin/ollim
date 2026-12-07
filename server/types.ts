@@ -34,11 +34,12 @@
 // GET    /bluesky/oauth/callback             Bluesky가 돌려보내는 주소(로그인 없이). 끝나면 /connections 로 보낸다
 //                                            (성공하면 ?bluesky=connected|reconnected|upgraded, 실패하면 ?bluesky_error=코드)
 // GET    /bluesky/oauth/client-metadata.json · GET /bluesky/oauth/jwks.json   PUBLIC_URL이 https일 때 Bluesky가 읽어 가는 클라이언트 정보
-// POST   /threads/oauth/start {brand_id, account_id?} → { url }  (Threads 로그인 화면 주소. account_id면 그 계정을 다시 연결)
-// GET    /threads/oauth/callback             Threads가 돌려보내는 주소. 끝나면 /connections 로 보낸다
-//                                            (성공하면 ?threads=connected|reconnected, 실패하면 ?threads_error=코드)
-// POST   /threads/deauthorize · POST /threads/data-deletion   Meta가 보내는 연결 해제·데이터 삭제 알림(signed_request, 로그인 없이)
-// GET    /threads · PUT /threads {app_id,app_secret} · DELETE /threads → ThreadsStatus  (관리자: Threads 앱 설정)
+// 소셜 로그인 네트워크(SocialNetwork: threads·instagram·facebook·linkedin)마다 아래 주소가 있다. {n}은 네트워크 이름.
+// POST   /{n}/oauth/start {brand_id, account_id?} → { url }  (로그인 화면 주소. account_id면 그 계정을 다시 연결)
+// GET    /{n}/oauth/callback                 네트워크가 돌려보내는 주소. 끝나면 /connections 로 보낸다
+//                                            (성공하면 ?{n}=connected|reconnected, 실패하면 ?{n}_error=코드)
+// POST   /{n}/deauthorize · POST /{n}/data-deletion   Meta(Threads·Instagram·Facebook)가 보내는 연결 해제·데이터 삭제 알림(signed_request, 로그인 없이)
+// GET    /{n} · PUT /{n} {app_id,app_secret} · DELETE /{n} → SocialAppStatus  (관리자: 그 네트워크의 개발자 앱 설정)
 //
 // GET    /brands/:id/overview?from&to        → BrandOverview
 // GET    /accounts/:id/analytics?from&to     → AccountAnalytics
@@ -90,7 +91,8 @@
 // 오류 응답은 { error: string } (사람이 읽을 한국어 문장)과 4xx/5xx 상태 코드다.
 // 공개 경로: GET /l/:slug (스마트 링크 페이지), GET /l/:slug/go/:itemId, GET /media/:file, POST|GET|DELETE /mcp
 
-import type { Network, PostKind } from './networks.ts'
+import type { Network, PostKind, SocialNetwork } from './networks.ts'
+export type { SocialNetwork } from './networks.ts'
 
 export type ID = number
 /** 'YYYY-MM-DD' (브랜드 시간대 기준 날짜) */
@@ -157,17 +159,20 @@ export interface BlueskyOAuthStatus {
   reason: string
 }
 
-/** Threads 로그인(Meta 앱) 상태. enabled면 계정 연결 화면에서 Threads 로그인을 쓸 수 있다. */
-export interface ThreadsStatus {
+/** 소셜 로그인(개발자 앱) 상태. enabled면 계정 연결 화면에서 그 네트워크의 로그인을 쓸 수 있다. */
+export interface SocialAppStatus {
+  network: SocialNetwork
   enabled: boolean
   /** 앱 ID·시크릿이 있는지(https가 아니어도 true일 수 있다) */
   configured: boolean
   source: 'env' | 'settings' | null
   app_id: string | null
-  /** Meta 앱 대시보드에 넣을 주소들(관리자에게만 보인다) */
+  /** 개발자 앱에 넣을 주소들(관리자에게만 보인다). 알림 주소는 Meta 네트워크만 있다 */
   redirect_uri: string
-  deauthorize_url: string
-  data_deletion_url: string
+  deauthorize_url: string | null
+  data_deletion_url: string | null
+  /** 받을 권한 */
+  scope: string[]
   /** 쓸 수 없을 때 그 까닭 */
   reason: string
 }
@@ -245,8 +250,8 @@ export interface AppState {
   google: { enabled: boolean; redirect_uri: string }
   ai: AiStatus
   bluesky_oauth: BlueskyOAuthStatus
-  /** Threads 로그인을 쓸 수 있는지(Meta 앱이 등록되고 https 공개 주소일 때) */
-  threads: { enabled: boolean; reason: string }
+  /** 네트워크별 소셜 로그인을 쓸 수 있는지(개발자 앱이 등록되고 https 공개 주소일 때) */
+  social_login: Record<SocialNetwork, { enabled: boolean; reason: string }>
   /** 로그인 화면에 '비밀번호를 잊으셨나요?'를 보여 줄지(메일 설정이 있고 체험 모드가 아닐 때) */
   password_reset: { enabled: boolean; minutes: number }
   /** 비밀값을 잠그는 열쇠를 둔 곳(env: OLLIM_SECRET, dpapi: Windows 계정으로 잠금, file: 평문 파일) */

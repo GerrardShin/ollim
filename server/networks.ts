@@ -4,6 +4,11 @@
 export const NETWORK_IDS = ['instagram', 'facebook', 'threads', 'x', 'linkedin', 'tiktok', 'youtube', 'bluesky', 'pinterest', 'naver_blog'] as const
 export type Network = (typeof NETWORK_IDS)[number]
 
+/** 개발자 앱을 등록해 소셜 로그인(OAuth)으로 연결하는 네트워크(Bluesky는 따로 bluesky-oauth.ts) */
+export const SOCIAL_NETWORKS = ['threads', 'instagram', 'facebook', 'linkedin'] as const satisfies readonly Network[]
+export type SocialNetwork = (typeof SOCIAL_NETWORKS)[number]
+export const isSocialNetwork = (network: string): network is SocialNetwork => (SOCIAL_NETWORKS as readonly string[]).includes(network)
+
 export const POST_KINDS = ['text', 'image', 'video', 'carousel', 'reel', 'story', 'link'] as const
 export type PostKind = (typeof POST_KINDS)[number]
 
@@ -43,13 +48,13 @@ export const NETWORKS: Record<Network, NetworkInfo> = {
     id: 'instagram', label: 'Instagram', color: '#E4405F', maxChars: 2200, mediaRequired: 'any', maxMedia: 10,
     metrics: { impressions: true, reach: true, saves: true, videoViews: true },
     kinds: ['image', 'carousel', 'reel', 'story', 'video'],
-    live: 'planned', liveNote: 'Meta 개발자 앱(Instagram Graph API)과 비즈니스·크리에이터 계정이 필요합니다.',
+    live: 'planned', liveNote: '관리자가 Instagram 앱(Meta 개발자 앱)을 등록하면 Instagram 로그인으로 실제 연결됩니다. 비즈니스·크리에이터 계정이 필요합니다.',
   },
   facebook: {
     id: 'facebook', label: 'Facebook', color: '#0866FF', maxChars: 63206, mediaRequired: 'none', maxMedia: 10,
     metrics: { impressions: true, reach: true, saves: false, videoViews: true },
     kinds: ['text', 'image', 'video', 'link', 'reel'],
-    live: 'planned', liveNote: 'Meta 개발자 앱과 페이지 관리 권한 심사가 필요합니다.',
+    live: 'planned', liveNote: '관리자가 Facebook 앱(Meta 개발자 앱)을 등록하면 Facebook 로그인으로 내가 관리하는 페이지를 실제로 연결합니다.',
   },
   threads: {
     id: 'threads', label: 'Threads', color: '#101010', maxChars: 500, mediaRequired: 'none', maxMedia: 10,
@@ -67,7 +72,7 @@ export const NETWORKS: Record<Network, NetworkInfo> = {
     id: 'linkedin', label: 'LinkedIn', color: '#0A66C2', maxChars: 3000, mediaRequired: 'none', maxMedia: 9,
     metrics: { impressions: true, reach: true, saves: false, videoViews: true },
     kinds: ['text', 'image', 'video', 'link', 'carousel'],
-    live: 'planned', liveNote: 'LinkedIn 개발자 앱과 Community Management API 승인이 필요합니다.',
+    live: 'planned', liveNote: '관리자가 LinkedIn 개발자 앱을 등록하면 LinkedIn 로그인으로 개인 프로필에 실제로 올립니다(회사 페이지는 별도 승인 필요).',
   },
   tiktok: {
     id: 'tiktok', label: 'TikTok', color: '#101010', maxChars: 2200, mediaRequired: 'video', maxMedia: 1,

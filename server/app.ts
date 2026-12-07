@@ -17,8 +17,9 @@ import {
 } from './auth.ts'
 import { blueskyClientMetadata, blueskyJwks, blueskyOAuthStatus, finishBlueskyOAuth, pruneBlueskySessions, startBlueskyOAuth } from './bluesky-oauth.ts'
 import {
-  deauthorizeThreadsUser, deleteThreadsUserData, finishThreadsOAuth, readSignedRequest, removeThreadsConfig, saveThreadsConfig, startThreadsOAuth, threadsStatus,
-} from './threads-oauth.ts'
+  deauthorizeSocialUser, deleteSocialUserData, finishSocialOAuth, readSignedRequest, removeSocialConfig, saveSocialConfig, socialProviders, socialStatus,
+  startSocialOAuth,
+} from './social-oauth.ts'
 import { createBrand, deleteBrand, updateBrand } from './brands.ts'
 import { PROJECT_DIR } from './context.ts'
 import { DEMO_LOGIN } from './demo.ts'
@@ -80,8 +81,8 @@ const Schemas = {
   }),
   accountPatch: z.object({ status: z.enum(['ok', 'paused']) }),
   blueskyOAuth: z.object({ brand_id: ID, handle: z.string().max(120).optional(), account_id: ID.optional() }),
-  threadsOAuth: z.object({ brand_id: ID, account_id: ID.optional() }),
-  threads: z.object({ app_id: z.string().max(100), app_secret: z.string().max(200) }),
+  socialOAuth: z.object({ brand_id: ID, account_id: ID.optional() }),
+  socialApp: z.object({ app_id: z.string().max(100), app_secret: z.string().max(200) }),
   planned: z.object({
     text: z.string().max(70_000),
     media: z.array(z.object({ url: z.string().max(2000), kind: z.enum(['image', 'video']), alt: z.string().max(1000).default(''), name: z.string().max(200).optional() })).max(10),
@@ -218,25 +219,26 @@ export function createApp(ctx: Ctx, options: { secureCookie: boolean }) {
     return handleMcpHttp(ctx, c.req.raw, caller)
   })
 
-  // Meta가 보내는 Threads 연결 해제·데이터 삭제 알림. 로그인 쿠키·우리 화면 헤더가 없으므로 API 검사보다 먼저 둔다.
-  // 본문의 signed_request를 앱 시크릿으로 확인한 것만 받는다.
-  const signedUser = async (c: Context) => {
-    const body = await c.req.parseBody().catch(() => ({}) as Record<string, unknown>)
-    const signed = typeof body.signed_request === 'string' ? body.signed_request : null
-    return readSignedRequest(ctx, signed)
-  }
+  // Meta(Threads·Instagram·Facebook)가 보내는 연결 해제·데이터 삭제 알림. 로그인 쿠키·우리 화면 헤더가 없으므로 API 검사보다 먼저 둔다.
+  // 본문의 signed_request를 그 네트워크의 앱 시크릿으로 확인한 것만 받는다.
   const metaLimit = bodyLimit({ maxSize: 64 * 1024, onError: (c) => c.json({ error: '요청이 너무 큽니다.' }, 413) })
-  app.post('/api/threads/deauthorize', metaLimit, async (c) => {
-    const userId = await signedUser(c)
-    if (!userId) return c.json({ error: '서명이 맞지 않습니다.' }, 400)
-    deauthorizeThreadsUser(ctx, userId)
-    return c.json({ ok: true })
-  })
-  app.post('/api/threads/data-deletion', metaLimit, async (c) => {
-    const userId = await signedUser(c)
-    if (!userId) return c.json({ error: '서명이 맞지 않습니다.' }, 400)
-    return c.json(deleteThreadsUserData(ctx, userId))
-  })
+  for (const provider of socialProviders().filter((p) => p.metaCallbacks)) {
+    const signedUser = async (c: Context) => {
+      const body = await c.req.parseBody().catch(() => ({}) as Record<string, unknown>)
+      return readSignedRequest(ctx, provider, typeof body.signed_request === 'string' ? body.signed_request : null)
+    }
+    app.post(`/api/${provider.network}/deauthorize`, metaLimit, async (c) => {
+      const userId = await signedUser(c)
+      if (!userId) return c.json({ error: '서명이 맞지 않습니다.' }, 400)
+      deauthorizeSocialUser(ctx, provider, userId)
+      return c.json({ ok: true })
+    })
+    app.post(`/api/${provider.network}/data-deletion`, metaLimit, async (c) => {
+      const userId = await signedUser(c)
+      if (!userId) return c.json({ error: '서명이 맞지 않습니다.' }, 400)
+      return c.json(deleteSocialUserData(ctx, provider, userId))
+    })
+  }
 
   // ───────────── API ─────────────
 
@@ -270,7 +272,10 @@ export function createApp(ctx: Ctx, options: { secureCookie: boolean }) {
       google: { enabled: googleOn(), redirect_uri: googleRedirectUri(ctx) },
       ai: aiStatus(ctx, user ? viewerOf(user) : null),
       bluesky_oauth: blueskyOAuthStatus(ctx),
-      threads: (({ enabled, reason }) => ({ enabled, reason }))(threadsStatus(ctx)),
+      social_login: Object.fromEntries(socialProviders().map((p) => {
+        const { enabled, reason } = socialStatus(ctx, p)
+        return [p.network, { enabled, reason }]
+      })) as AppState['social_login'],
       password_reset: { enabled: passwordResetEnabled(ctx), minutes: RESET_MINUTES },
       key_store: ctx.secrets.store,
       version: ctx.version,
@@ -410,19 +415,25 @@ export function createApp(ctx: Ctx, options: { secureCookie: boolean }) {
     return c.redirect(`${ctx.baseUrl}/connections?${query}`, 302)
   })
 
-  // Threads 로그인에서 돌아오는 주소. 시작할 때 서버에 저장해 둔 요청(state: 한 번만, 15분)으로 누가 시작했는지 확인한다.
-  api.get('/threads/oauth/callback', async (c) => {
-    const result = await finishThreadsOAuth(ctx, new URL(c.req.url).searchParams, sessionUser(ctx.db, getCookie(c, SESSION_COOKIE))?.id ?? null)
-    if (result.ok) {
-      try {
-        await syncAccount(ctx, result.accountId)
-      } catch {
-        // 첫 동기화 실패는 계정 상태(오류 메시지)에 남기고 연결 자체는 유지한다.
+  // 소셜 로그인(Threads·Instagram·Facebook·LinkedIn)에서 돌아오는 주소. 시작할 때 서버에 저장해 둔 요청(state: 한 번만, 15분)과
+  // 로그인 쿠키로 누가 시작했는지 확인한다.
+  for (const provider of socialProviders()) {
+    api.get(`/${provider.network}/oauth/callback`, async (c) => {
+      const result = await finishSocialOAuth(ctx, provider, new URL(c.req.url).searchParams, sessionUser(ctx.db, getCookie(c, SESSION_COOKIE))?.id ?? null)
+      if (result.ok) {
+        // 첫 동기화는 응답한 뒤에 한다(Facebook 페이지가 많으면 오래 걸려 화면이 시간 초과로 보일 수 있다).
+        // 실패는 계정 상태(오류 메시지)에 남기고 연결 자체는 유지한다.
+        const ids = result.accountIds
+        setTimeout(() => {
+          void (async () => {
+            for (const id of ids) await syncAccount(ctx, id).catch(() => null)
+          })()
+        }, 0)
       }
-    }
-    const query = result.ok ? `threads=${result.outcome}` : `threads_error=${result.code}`
-    return c.redirect(`${ctx.baseUrl}/connections?${query}`, 302)
-  })
+      const query = result.ok ? `${provider.network}=${result.outcome}` : `${provider.network}_error=${result.code}`
+      return c.redirect(`${ctx.baseUrl}/connections?${query}`, 302)
+    })
+  }
 
   // PUBLIC_URL이 https일 때 Bluesky가 읽어 가는 클라이언트 정보와 공개 열쇠(이 PC 방식이면 404)
   api.get('/bluesky/oauth/client-metadata.json', async (c) => {
@@ -508,10 +519,12 @@ export function createApp(ctx: Ctx, options: { secureCookie: boolean }) {
     const body = await readBody(c, Schemas.blueskyOAuth)
     return c.json({ url: await startBlueskyOAuth(ctx, c.get('user').id, body) })
   })
-  api.post('/threads/oauth/start', async (c) => {
-    const body = await readBody(c, Schemas.threadsOAuth)
-    return c.json({ url: startThreadsOAuth(ctx, c.get('user').id, body) })
-  })
+  for (const provider of socialProviders()) {
+    api.post(`/${provider.network}/oauth/start`, async (c) => {
+      const body = await readBody(c, Schemas.socialOAuth)
+      return c.json({ url: startSocialOAuth(ctx, provider, c.get('user').id, body) })
+    })
+  }
 
   // 분석
   api.get('/brands/:id/overview', (c) => {
@@ -672,19 +685,21 @@ export function createApp(ctx: Ctx, options: { secureCookie: boolean }) {
     adminOnly(c)
     return c.json(removeGoogleConfig(ctx, actor(c)))
   })
-  // Threads 앱(Meta 개발자 앱) 설정. 올림 전체에 하나라 관리자만 본다.
-  api.get('/threads', (c) => {
-    adminOnly(c)
-    return c.json(threadsStatus(ctx))
-  })
-  api.put('/threads', async (c) => {
-    adminOnly(c)
-    return c.json(saveThreadsConfig(ctx, await readBody(c, Schemas.threads), actor(c)))
-  })
-  api.delete('/threads', (c) => {
-    adminOnly(c)
-    return c.json(removeThreadsConfig(ctx, actor(c)))
-  })
+  // 소셜 로그인 개발자 앱 설정(네트워크마다 올림 전체에 하나). 관리자만 본다.
+  for (const provider of socialProviders()) {
+    api.get(`/${provider.network}`, (c) => {
+      adminOnly(c)
+      return c.json(socialStatus(ctx, provider))
+    })
+    api.put(`/${provider.network}`, async (c) => {
+      adminOnly(c)
+      return c.json(saveSocialConfig(ctx, provider, await readBody(c, Schemas.socialApp), actor(c)))
+    })
+    api.delete(`/${provider.network}`, (c) => {
+      adminOnly(c)
+      return c.json(removeSocialConfig(ctx, provider, actor(c)))
+    })
+  }
   api.delete('/me/google', (c) => {
     unlinkGoogle(ctx, c.get('user'))
     return c.json({ ok: true })

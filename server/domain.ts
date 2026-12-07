@@ -85,7 +85,8 @@ export function toAccountSummary(row: AccountRow): AccountSummary {
     status_message: row.status_message,
     followers: row.followers,
     last_synced_at: row.last_synced_at,
-    profile_url: profileUrl(row.network, row.handle),
+    // LinkedIn 개인 계정은 프로필 주소용 이름을 받지 못해, 로그인한 사람의 프로필로 가는 주소를 쓴다.
+    profile_url: row.network === 'linkedin' && row.mode === 'live' ? 'https://www.linkedin.com/in/me/' : profileUrl(row.network, row.handle),
     auth: row.mode === 'live' ? (row.auth === 'oauth' ? 'oauth' : 'password') : null,
     auth_expires_at: row.mode === 'live' && row.auth === 'oauth' ? row.auth_expires_at ?? null : null,
   }

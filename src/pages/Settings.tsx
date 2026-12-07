@@ -8,7 +8,7 @@ import { GoogleButton, GoogleConfigForm, GoogleMark, useGoogleResult } from '../
 import { UsersTab } from '../admin.tsx'
 import { ApiError, request, useAction, useApi, useBrand } from '../lib.ts'
 import { MailCard } from '../mail.tsx'
-import { ThreadsCard } from '../threads.tsx'
+import { SocialAppCards } from '../social.tsx'
 import { CopyButton, Field, Modal, PageHead, Tabs, confirmDialog } from '../ui.tsx'
 import './Settings.css'
 
@@ -338,7 +338,7 @@ function AccountTab() {
       <div className="st-stack">
         <GoogleCard />
         {admin && <MailCard />}
-        {admin && <ThreadsCard />}
+        {admin && <SocialAppCards />}
         <form className="card" onSubmit={submit}>
           <div className="card-head">
             <div>

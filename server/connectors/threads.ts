@@ -1,5 +1,5 @@
 // Threads(Meta) 커넥터. 게시·지표 수집을 한다.
-// 로그인은 Threads 로그인(OAuth)뿐이다. 토큰 받기·갱신은 threads-oauth.ts가 하고, 여기서는 받은 토큰으로 Graph API를 부른다.
+// 로그인은 Threads 로그인(OAuth)뿐이다. 로그인 흐름은 social-oauth.ts가 이 파일의 threadsProvider로 하고, 여기서는 받은 토큰으로 Graph API를 부른다.
 //
 // 공식 문서: https://developers.facebook.com/docs/threads
 // - 게시는 두 단계다: 컨테이너 만들기(POST /{user-id}/threads) → 처리가 끝나면 올리기(POST /{user-id}/threads_publish).
@@ -10,6 +10,7 @@
 import { composedText } from '../networks.ts'
 import type { PostKind } from '../networks.ts'
 import { ConnectorError } from './types.ts'
+import type { SocialProvider } from '../social-oauth.ts'
 import type { LiveAccountRef, LiveConnector, PostSnapshot, ProfileSnapshot, PublishInput, PublishMedia } from './types.ts'
 
 const TIMEOUT = 20_000
@@ -380,4 +381,57 @@ export const threads: LiveConnector = {
   async reply() {
     throw new ConnectorError('Threads 답장은 아직 지원하지 않습니다. Threads 앱에서 답장해 주세요.')
   },
+}
+
+// ───────────── 로그인(소셜 로그인 공통 흐름에 넘기는 Threads 몫) ─────────────
+
+const DAY = 86_400_000
+
+/**
+ * Threads 로그인. 인가 화면(threads.com/oauth/authorize) → 코드 → 짧은 토큰(1시간) → 긴 토큰(60일).
+ * 긴 토큰은 발급 24시간 뒤부터 갱신할 수 있고, 갱신하면 다시 60일이 된다.
+ * 권한: threads_basic(프로필·내 글), threads_content_publish(글 올리기), threads_manage_insights(팔로워·지표).
+ */
+export const threadsProvider: SocialProvider = {
+  network: 'threads',
+  label: 'Threads',
+  idLabel: 'Threads 앱 ID',
+  secretLabel: 'Threads 앱 시크릿',
+  env: { id: 'THREADS_APP_ID', secret: 'THREADS_APP_SECRET' },
+  idPattern: /^\d{5,25}$/,
+  secretPattern: /^[A-Za-z0-9]{16,64}$/,
+  scope: ['threads_basic', 'threads_content_publish', 'threads_manage_insights'],
+  metaCallbacks: true,
+  endedMessage: 'Threads 로그인이 끝났습니다(60일 넘게 갱신하지 못했거나 Threads에서 연결을 끊었습니다). 계정 연결 화면에서 다시 연결해 주세요.',
+  authorizeUrl(appId, redirectUri, state) {
+    const url = new URL(endpoints.authorize)
+    url.searchParams.set('client_id', appId)
+    url.searchParams.set('redirect_uri', redirectUri)
+    url.searchParams.set('scope', this.scope.join(','))
+    url.searchParams.set('response_type', 'code')
+    url.searchParams.set('state', state)
+    return url.href
+  },
+  async exchange(app, code, redirectUri) {
+    const short = await threadsRequest<{ access_token: string }>('/oauth/access_token', {
+      method: 'POST',
+      params: { client_id: app.appId, client_secret: app.appSecret, code, grant_type: 'authorization_code', redirect_uri: redirectUri },
+    })
+    const long = await threadsRequest<{ access_token: string; expires_in?: number }>('/access_token', {
+      params: { grant_type: 'th_exchange_token', client_secret: app.appSecret, access_token: short.access_token },
+    })
+    const profile = await threadsProfile(long.access_token)
+    const expiresAt = Date.now() + (Number(long.expires_in) > 0 ? Number(long.expires_in) * 1000 : 60 * DAY)
+    return [{ ...profile, token: long.access_token, expiresAt }]
+  },
+  async refresh(_app, token) {
+    const refreshed = await threadsRequest<{ access_token: string; expires_in?: number }>('/refresh_access_token', {
+      params: { grant_type: 'th_refresh_token', access_token: token },
+    })
+    return { token: refreshed.access_token, expiresAt: Date.now() + (Number(refreshed.expires_in) > 0 ? Number(refreshed.expires_in) * 1000 : 60 * DAY) }
+  },
+  refreshWithin: 30 * DAY,
+  refreshAfter: DAY,
+  isTokenInvalid: (error) => error instanceof ThreadsApiError && error.code === 190,
+  explain: explainThreads,
 }

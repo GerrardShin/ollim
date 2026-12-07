@@ -1,6 +1,9 @@
 // 플래너: 게시물 저장·검사·예약 게시. 웹 화면·MCP·스케줄러가 같은 함수를 쓴다.
 
 import { liveConnector, liveRef } from './connectors/index.ts'
+import { facebookMediaProblem } from './connectors/facebook.ts'
+import { instagramMediaProblem } from './connectors/instagram.ts'
+import { linkedinMediaProblem } from './connectors/linkedin.ts'
 import { threadsMediaProblem } from './connectors/threads.ts'
 import { ConnectorError } from './connectors/types.ts'
 import { AppError, canSeeBrand, excerpt, getAccount, getBrand, isHttpUrl, logActivity, parseJson } from './domain.ts'
@@ -45,6 +48,15 @@ interface TargetDbRow {
 }
 
 const MAX_ATTEMPTS = 3
+
+type MediaProblem = (media: { kind: 'image' | 'video'; mime: string; size?: number }) => string | null
+/** 실제 연결 계정에 붙일 첨부 검사. byUrl이면 파일 대신 공개 주소를 넘기는 네트워크다. */
+const MEDIA_CHECKS: Partial<Record<Network, { byUrl: boolean; problem: MediaProblem }>> = {
+  threads: { byUrl: true, problem: threadsMediaProblem },
+  instagram: { byUrl: true, problem: instagramMediaProblem },
+  facebook: { byUrl: true, problem: facebookMediaProblem },
+  linkedin: { byUrl: false, problem: linkedinMediaProblem },
+}
 
 function hydrate(ctx: Ctx, rows: PostDbRow[]): PlannedPost[] {
   if (!rows.length) return []
@@ -242,20 +254,24 @@ export async function validatePlanned(ctx: Ctx, brandId: number, raw: PlannedPos
         if (size !== null && size > 1_000_000) rule(`Bluesky는 사진 한 장에 1MB까지 받습니다(${image.name ?? '첨부'}: ${(size / 1_000_000).toFixed(1)}MB).`, id)
       }
     }
-    if (account.mode === 'live' && account.network === 'threads') {
-      // Threads는 파일 대신 공개 주소를 넘긴다. Threads 서버가 받아 갈 수 있는 형식·주소인지 미리 본다.
-      if (input.media.length > 0 && !ctx.baseUrl.startsWith('https://')) {
-        rule('Threads에 사진·동영상을 올리려면 올림이 https 공개 주소(PUBLIC_URL)로 열려 있어야 합니다.', id)
+    const check = account.mode === 'live' ? MEDIA_CHECKS[account.network] : undefined
+    if (check) {
+      // 파일 대신 공개 주소를 넘기는 네트워크(Threads·Instagram·Facebook)는 그 서버가 받아 갈 수 있는 형식·주소인지 미리 본다.
+      // LinkedIn은 파일을 직접 올리므로 형식만 본다.
+      if (check.byUrl && input.media.length > 0 && !ctx.baseUrl.startsWith('https://')) {
+        rule(`${info.label}에 사진·동영상을 올리려면 올림이 https 공개 주소(PUBLIC_URL)로 열려 있어야 합니다.`, id)
       }
       for (const item of input.media) {
-        if (!item.url.startsWith('/media/')) {
-          rule(`Threads에는 올림에 올린 파일만 붙일 수 있습니다. 바깥 주소 대신 파일을 올려 주세요. (${item.name ?? item.url})`, id)
+        if (check.byUrl && !item.url.startsWith('/media/')) {
+          rule(`${info.label}에는 올림에 올린 파일만 붙일 수 있습니다. 바깥 주소 대신 파일을 올려 주세요. (${item.name ?? item.url})`, id)
           continue
         }
-        const problem = threadsMediaProblem({ kind: item.kind, mime: mimeOfMedia(item.url, item.kind), size: (await mediaSize(ctx, item.url)) ?? undefined })
+        const problem = check.problem({ kind: item.kind, mime: mimeOfMedia(item.url, item.kind), size: (await mediaSize(ctx, item.url)) ?? undefined })
         if (problem) rule(`${problem} (${item.name ?? '첨부'})`, id)
       }
-      if (input.media.length === 1 && input.link) warning('Threads 링크 미리보기 카드는 글만 올릴 때 붙습니다. 링크는 본문 끝에 들어갑니다.', id)
+      if (account.network === 'threads' && input.media.length === 1 && input.link) {
+        warning('Threads 링크 미리보기 카드는 글만 올릴 때 붙습니다. 링크는 본문 끝에 들어갑니다.', id)
+      }
     }
     if (account.mode === 'demo' && !demoWarned) {
       warning('데모 계정은 실제로 올라가지 않고 결과만 기록됩니다.')

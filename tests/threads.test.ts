@@ -7,12 +7,12 @@ import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, before, test } from 'node:test'
 import { liveRef } from '../server/connectors/index.ts'
-import { setThreadsTestEndpoints, threads } from '../server/connectors/threads.ts'
+import { setThreadsTestEndpoints, threads, threadsProvider } from '../server/connectors/threads.ts'
 import { ConnectorError } from '../server/connectors/types.ts'
 import { getAccount } from '../server/domain.ts'
 import type { AccountRow } from '../server/domain.ts'
-import { threadsAccessToken } from '../server/threads-oauth.ts'
-import type { AppState, Brand, PlannedPost, SaveResult, ThreadsStatus } from '../server/types.ts'
+import { socialAccessToken } from '../server/social-oauth.ts'
+import type { AppState, Brand, PlannedPost, SaveResult, SocialAppStatus } from '../server/types.ts'
 import { setup } from './helpers.ts'
 
 const ORIGIN = 'https://ollim.test'
@@ -159,7 +159,7 @@ async function env() {
 }
 
 async function configure(e: Awaited<ReturnType<typeof env>>) {
-  const saved = await e.call<ThreadsStatus>('PUT', '/api/threads', { app_id: APP_ID, app_secret: APP_SECRET })
+  const saved = await e.call<SocialAppStatus>('PUT', '/api/threads', { app_id: APP_ID, app_secret: APP_SECRET })
   assert.equal(saved.status, 200, JSON.stringify(saved.data))
   return saved.data
 }
@@ -182,15 +182,25 @@ function signed(payload: Record<string, unknown>, secret = APP_SECRET) {
   return `${createHmac('sha256', secret).update(body).digest('base64url')}.${body}`
 }
 
+
+/** 돌아오기 뒤 첫 동기화는 응답한 뒤에 돈다. 실제 계정이 모두 한 번 동기화될 때까지 기다린다. */
+async function settled(e: { ctx: { db: { all<T>(sql: string, ...args: unknown[]): T[] } } }, network: string) {
+  for (let i = 0; i < 200; i += 1) {
+    const rows = e.ctx.db.all<{ last_synced_at: number | null; status: string }>("SELECT last_synced_at, status FROM accounts WHERE network = ? AND mode = 'live'", network)
+    if (rows.length > 0 && rows.every((r) => r.last_synced_at !== null || r.status === 'error')) return
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+}
+
 // ───────────── 테스트 ─────────────
 
 test('Threads 앱 설정: 없으면 꺼져 있고, 값을 확인해 저장하면 켜진다', async () => {
   const e = await env()
   try {
     const state = (await e.call<AppState>('GET', '/api/state')).data
-    assert.equal(state.threads.enabled, false)
-    assert.match(state.threads.reason, /Threads 앱/)
-    const status = (await e.call<ThreadsStatus>('GET', '/api/threads')).data
+    assert.equal(state.social_login.threads.enabled, false)
+    assert.match(state.social_login.threads.reason, /Threads 앱/)
+    const status = (await e.call<SocialAppStatus>('GET', '/api/threads')).data
     assert.equal(status.redirect_uri, `${ORIGIN}/api/threads/oauth/callback`)
     assert.equal(status.deauthorize_url, `${ORIGIN}/api/threads/deauthorize`)
     assert.equal(status.data_deletion_url, `${ORIGIN}/api/threads/data-deletion`)
@@ -206,7 +216,7 @@ test('Threads 앱 설정: 없으면 꺼져 있고, 값을 확인해 저장하면
     assert.equal(saved.source, 'settings')
     // 시크릿은 평문으로 저장하지 않는다.
     assert.ok(!JSON.stringify(e.ctx.db.all('SELECT * FROM settings')).includes(APP_SECRET))
-    assert.equal((await e.call<AppState>('GET', '/api/state')).data.threads.enabled, true)
+    assert.equal((await e.call<AppState>('GET', '/api/state')).data.social_login.threads.enabled, true)
   } finally {
     e.close()
   }
@@ -217,8 +227,8 @@ test('https가 아니면 Threads 로그인을 쓸 수 없다', async () => {
   try {
     await e.call('PUT', '/api/threads', { app_id: APP_ID, app_secret: APP_SECRET })
     const state = (await e.call<AppState>('GET', '/api/state')).data
-    assert.equal(state.threads.enabled, false)
-    assert.match(state.threads.reason, /https/)
+    assert.equal(state.social_login.threads.enabled, false)
+    assert.match(state.social_login.threads.reason, /https/)
   } finally {
     e.close()
   }
@@ -243,6 +253,7 @@ test('Threads 로그인으로 계정을 연결하고 첫 동기화까지 한다'
     const back = await e.call('GET', `/api/threads/oauth/callback?code=${encodeURIComponent('good-code#_')}&state=${encodeURIComponent(state)}`)
     assert.equal(back.status, 302)
     assert.equal(back.headers.get('location'), `${ORIGIN}/connections?threads=connected`)
+    await settled(e, 'threads')
 
     const [account] = threadsAccounts(e)
     assert.equal(account.handle, 'ollim_tester')
@@ -399,7 +410,7 @@ test('토큰은 끝나기 30일 안쪽이면 갱신하고, 끝났으면 계정�
     const [account] = threadsAccounts(e)
     fake.reset()
     // 막 받은 토큰은 갱신하지 않는다.
-    assert.equal(await threadsAccessToken(e.ctx, account.id), 'long-9001')
+    assert.equal(await socialAccessToken(e.ctx, threadsProvider, account.id), 'long-9001')
     assert.equal(fake.refreshCount, 0)
 
     // 20일 남고 발급한 지 40일 된 토큰은 갱신한다.
@@ -408,13 +419,13 @@ test('토큰은 끝나기 30일 안쪽이면 갱신하고, 끝났으면 계정�
       'UPDATE accounts SET credentials = ?, auth_expires_at = ? WHERE id = ?',
       e.ctx.secrets.encryptJson({ ...credentials, issued_at: String(Date.now() - 40 * DAY) }), Date.now() + 20 * DAY, account.id,
     )
-    const fresh = await threadsAccessToken(e.ctx, account.id)
+    const fresh = await socialAccessToken(e.ctx, threadsProvider, account.id)
     assert.equal(fresh, 'refreshed-1-9001')
     const updated = getAccount(e.ctx, account.id)
     assert.ok((updated.auth_expires_at ?? 0) > Date.now() + 59 * DAY)
     assert.equal(e.ctx.secrets.decryptJson<Record<string, string>>(updated.credentials)?.token, 'refreshed-1-9001')
     // 다시 부르면 저장된 새 토큰을 그대로 쓴다.
-    assert.equal(await threadsAccessToken(e.ctx, account.id), 'refreshed-1-9001')
+    assert.equal(await socialAccessToken(e.ctx, threadsProvider, account.id), 'refreshed-1-9001')
     assert.equal(fake.refreshCount, 1)
 
     // Threads가 토큰을 받지 않으면 게시는 실패하고 계정은 '오류(다시 연결)'가 된다.
@@ -429,7 +440,7 @@ test('토큰은 끝나기 30일 안쪽이면 갱신하고, 끝났으면 계정�
 
     // 유지 기간이 지난 토큰은 부르지도 않고 멈춘다.
     e.ctx.db.run('UPDATE accounts SET auth_expires_at = ? WHERE id = ?', Date.now() - 1000, account.id)
-    await assert.rejects(threadsAccessToken(e.ctx, account.id), (error) => error instanceof ConnectorError && error.auth)
+    await assert.rejects(socialAccessToken(e.ctx, threadsProvider, account.id), (error) => error instanceof ConnectorError && error.auth)
   } finally {
     e.close()
   }

@@ -49,9 +49,10 @@ Every chart has a "view as table" option. Dark mode and phone screens are suppor
 |---|---|---|
 | **Bluesky** | **Live**: posting (text and up to 4 photos), follower and post metrics, comment and mention inbox, replies, public-account competitor analysis | Bluesky sign-in (OAuth, recommended) or handle + app password |
 | **Threads** | **Live** once an admin registers a Meta app: posting (text, photos, videos, carousels up to 10), follower and post metrics (views, likes, replies, reposts) | Threads sign-in (OAuth) with a Meta developer app, and Ollim on a public `https://` address |
-| Instagram · Facebook | Demo account | Meta developer app and permission review |
+| **Instagram** | **Live** once an admin registers an Instagram app: posting (JPEG photos, reels, carousels up to 10; a photo or video is required), follower and post metrics (views, reach, likes, comments, saves, shares) | Instagram sign-in with a Meta developer app, a professional (business or creator) account, and Ollim on a public `https://` address |
+| **Facebook Pages** | **Live** once an admin registers a Meta app: posting to Pages you manage (text, links with preview, photos and albums), reactions, comments and shares | Facebook sign-in with a Meta developer app, and Ollim on a public `https://` address. Personal profiles cannot be posted to |
+| **LinkedIn** | **Live** once an admin registers a LinkedIn app: posting to your personal profile (text, links, up to 20 photos). No metrics | LinkedIn sign-in with a LinkedIn developer app (Share on LinkedIn). Sign in again every 60 days |
 | X | Demo account | Paid X API plan (Basic or higher) |
-| LinkedIn | Demo account | Community Management API approval |
 | TikTok | Demo account | Content Posting API approval |
 | YouTube | Demo account | Google Cloud project and OAuth |
 | Pinterest | Demo account | Pinterest developer app (Standard access) |
@@ -212,6 +213,15 @@ Threads accounts connect through Threads sign-in. One Meta developer app serves 
 - If someone disconnects Ollim in Threads, Ollim deletes that account's token and marks it for reconnection. A data deletion request from Threads deletes the account with its metrics and post history. Both requests are checked with the app secret signature.
 - Not yet supported: Threads replies in the inbox, and Threads competitor analysis (Threads has no public read API; competitors stay demo data).
 
+### Instagram, Facebook Pages and LinkedIn sign-in (OAuth)
+
+These work like Threads: an admin registers one developer app per network under **Settings > My account**, and users press **Sign in with …** in **Connections**. Ollim shows the addresses to paste into each developer app.
+
+- **Instagram** (Instagram API with Instagram login): switch the Instagram account to a professional account (business or creator, free, public). Create a business-type Meta app, add **Instagram > API setup with Instagram login**, and in **Business login settings** enter the redirect URL (`/api/instagram/oauth/callback`), deauthorize callback (`/api/instagram/deauthorize`) and data deletion request URL (`/api/instagram/data-deletion`). Paste the **Instagram app ID** and **Instagram app secret** (or set `INSTAGRAM_APP_ID` and `INSTAGRAM_APP_SECRET`). Permissions: `instagram_business_basic`, `instagram_business_content_publish`, `instagram_business_manage_insights`. Before App Review only accounts added as Instagram testers can connect. Every post needs a photo (JPEG, up to 8MB) or video (MP4 or MOV, posted as a reel). The 60-day token is renewed automatically.
+- **Facebook Pages**: create a Meta app that manages Pages with `pages_show_list`, `pages_read_engagement` and `pages_manage_posts`. Put the redirect URI (`/api/facebook/oauth/callback`) under **Facebook Login > Settings > Valid OAuth redirect URIs**, and the deauthorize and data deletion URLs in the app settings. Paste the app ID and app secret (or `FACEBOOK_APP_ID` and `FACEBOOK_APP_SECRET`). Each Page you pick on Facebook's screen and can post to becomes its own account. Page tokens obtained this way do not expire. Videos are not supported yet.
+- **LinkedIn** (personal profile): create an app at LinkedIn Developers (it needs a LinkedIn company page, which is free), add **Sign In with LinkedIn using OpenID Connect** and **Share on LinkedIn**, put the redirect URL (`/api/linkedin/oauth/callback`) under **Auth**, and paste the Client ID and Primary Client Secret (or `LINKEDIN_CLIENT_ID` and `LINKEDIN_CLIENT_SECRET`). Permissions: `openid`, `profile`, `w_member_social`. LinkedIn keeps the sign-in for 60 days and gives ordinary apps no refresh token, so reconnect before it ends. Metrics, company pages and videos are not available without LinkedIn's separate approval.
+- Not yet supported on these networks: inbox replies and competitor analysis (competitors stay demo data).
+
 ### Putting Ollim on the web (Cloudflare Tunnel)
 
 Ollim needs a computer that stays on: it keeps its own database and media and publishes scheduled posts itself, so static hosting and serverless platforms cannot run it. The simplest way to reach it from anywhere is to keep it on this PC and put a Cloudflare Tunnel in front of it.
@@ -225,11 +235,11 @@ Ollim needs a computer that stays on: it keeps its own database and media and pu
 - If you use Google sign-in, add `https://ollim.example.com/api/auth/google/callback` as a redirect URI.
 - Never expose the demo server (port 4410), because its password is public. Ollim refuses to start demo mode with an outside `PUBLIC_URL`.
 - The site and scheduled posts stop while this PC is off or asleep.
-- For an extra lock you can put Cloudflare Access in front. Leave these paths open: `/l/*` and `/media/*` (smart link pages), `/privacy` (privacy policy), `/mcp` (uses its own API key), `/api/bluesky/oauth/client-metadata.json` and `/api/bluesky/oauth/jwks.json` (read by Bluesky), and `/api/threads/deauthorize` and `/api/threads/data-deletion` (called by Meta). Threads also downloads attachments from `/media/*`.
+- For an extra lock you can put Cloudflare Access in front. Leave these paths open: `/l/*` and `/media/*` (smart link pages), `/privacy` (privacy policy), `/mcp` (uses its own API key), `/api/bluesky/oauth/client-metadata.json` and `/api/bluesky/oauth/jwks.json` (read by Bluesky), and `/api/{threads,instagram,facebook}/deauthorize` and `/api/{threads,instagram,facebook}/data-deletion` (called by Meta). Threads, Instagram and Facebook also download attachments from `/media/*`.
 
 ### Security
 
-- Passwords are hashed with scrypt. Bluesky and Threads sign-in tokens, social app passwords, the Threads app secret, AI API keys (Claude, xAI), the Google client secret and the SMTP password are encrypted with AES-256-GCM. Only hashes of API keys, sessions and temporary passwords are stored.
+- Passwords are hashed with scrypt. Bluesky, Threads, Instagram, Facebook and LinkedIn sign-in tokens, social app passwords, developer app secrets, AI API keys (Claude, xAI), the Google client secret and the SMTP password are encrypted with AES-256-GCM. Only hashes of API keys, sessions and temporary passwords are stored.
 - On Windows, the encryption key itself is locked to your Windows account with DPAPI (`data/secret.key.dpapi`). A copy of the data folder cannot be opened on another PC or under another Windows account. An older plain `data/secret.key` is locked and removed on the next start. On other systems the key stays in `data/secret.key` (mode 600).
 - Because of that, a backup of the data folder restores only on the same PC and Windows account. Anywhere else you reconnect social accounts and re-enter API keys. If you need to move between machines, set `OLLIM_SECRET` before saving any secrets.
 - State-changing requests need a header only the web app sends (blocks cross-site request forgery), and a Content Security Policy is set. Ten failed sign-ins lock sign-in for 15 minutes.
@@ -249,12 +259,12 @@ server/
   planner.ts      saving, checking and scheduled publishing of posts
   sync.ts         account and competitor connection and sync    inbox.ts  inbox
   ai.ts           in-app AI (Claude, Grok)    reports.ts  reports    linkpage.ts  smart link
-  google.ts       Google sign-in    bluesky-oauth.ts  Bluesky sign-in (OAuth)    threads-oauth.ts  Threads sign-in (OAuth)
-  connectors/     live connections (bluesky.ts, threads.ts)
+  google.ts       Google sign-in    bluesky-oauth.ts  Bluesky sign-in (OAuth)    social-oauth.ts   Threads·Instagram·Facebook·LinkedIn sign-in (OAuth)
+  connectors/     live connections (bluesky, threads, instagram, facebook, linkedin, meta = shared Graph API)
   simulate.ts     demo data simulator    demo.ts  demo data
   db.ts auth.ts secrets.ts media.ts time.ts networks.ts types.ts ...
 src/              React app (one screen per menu in pages/)
-tests/            API, MCP (HTTP and stdio), Google sign-in, Bluesky sign-in, Threads sign-in, key storage, AI and calculation tests (npm test)
+tests/            API, MCP (HTTP and stdio), Google sign-in, Bluesky sign-in, Threads/Instagram/Facebook/LinkedIn sign-in, key storage, AI and calculation tests (npm test)
 data/             app.db, demo.db, media/, secret.key.dpapi or secret.key (not in git)
 ```
 
@@ -273,6 +283,9 @@ In real mode, Ollim also reads `.env` in the project folder (see `.env.example`)
 | `OLLIM_KEY_STORE` | `file` keeps a new key in plain `data/secret.key` even on Windows (not recommended; a key that is already locked keeps being used) | none |
 | `GOOGLE_CLIENT_ID` · `GOOGLE_CLIENT_SECRET` | OAuth client for Google sign-in (can also be set on the page) | none |
 | `THREADS_APP_ID` · `THREADS_APP_SECRET` | Meta Threads app for Threads sign-in (can also be set on the page) | none |
+| `INSTAGRAM_APP_ID` · `INSTAGRAM_APP_SECRET` | Instagram app (Instagram login) | none |
+| `FACEBOOK_APP_ID` · `FACEBOOK_APP_SECRET` | Meta app for Facebook Pages | none |
+| `LINKEDIN_CLIENT_ID` · `LINKEDIN_CLIENT_SECRET` | LinkedIn developer app | none |
 | `SMTP_HOST` · `SMTP_PORT` · `SMTP_SECURITY` | Mail server for password reset emails (can also be set on the page). `SMTP_SECURITY` is `ssl` or `starttls` | none · 465 (`ssl`) or 587 (`starttls`) · `ssl` |
 | `SMTP_USER` · `SMTP_PASSWORD` · `SMTP_FROM` | Mail server sign-in and sender address | none · none · `SMTP_USER` |
 | `OLLIM_AI_PROVIDER` | In-app AI provider, `claude` or `grok` (fixes it; otherwise picked on the page). Admins only | none |
@@ -339,9 +352,10 @@ Stack: Node.js 24 (TypeScript run directly, Hono, built-in `node:sqlite`) · Rea
 |---|---|---|
 | **Bluesky** | **실제 연결**: 게시(글·사진 4장까지), 팔로워·게시물 지표 수집, 댓글·멘션 인박스, 답장, 공개 계정 경쟁사 분석 | Bluesky 로그인(OAuth, 권장) 또는 핸들 + 앱 비밀번호 |
 | **Threads** | 관리자가 Meta 앱을 등록하면 **실제 연결**: 게시(글·사진·동영상·캐러셀 10장까지), 팔로워·게시물 지표(조회·좋아요·답글·리포스트) | Meta 개발자 앱과 Threads 로그인(OAuth), 올림이 `https://` 공개 주소일 것 |
-| Instagram · Facebook | 데모 계정 | Meta 개발자 앱과 권한 심사 |
+| **Instagram** | 관리자가 Instagram 앱을 등록하면 **실제 연결**: 게시(JPEG 사진·릴스·캐러셀 10장까지, 사진이나 동영상 필수), 팔로워·게시물 지표(조회·도달·좋아요·댓글·저장·공유) | Meta 개발자 앱과 Instagram 로그인, 프로페셔널(비즈니스·크리에이터) 계정, 올림이 `https://` 공개 주소일 것 |
+| **Facebook 페이지** | 관리자가 Meta 앱을 등록하면 **실제 연결**: 내가 관리하는 페이지에 게시(글·미리보기 링크·사진·앨범), 반응·댓글·공유 수 | Meta 개발자 앱과 Facebook 로그인, 올림이 `https://` 공개 주소일 것. 개인 프로필에는 올릴 수 없음 |
+| **LinkedIn** | 관리자가 LinkedIn 앱을 등록하면 **실제 연결**: 개인 프로필에 게시(글·링크·사진 20장까지). 지표는 없음 | LinkedIn 개발자 앱(Share on LinkedIn)과 LinkedIn 로그인. 60일마다 다시 연결 |
 | X | 데모 계정 | X API 유료 요금제(Basic 이상) |
-| LinkedIn | 데모 계정 | Community Management API 승인 |
 | TikTok | 데모 계정 | Content Posting API 승인 |
 | YouTube | 데모 계정 | Google Cloud 프로젝트와 OAuth |
 | Pinterest | 데모 계정 | Pinterest 개발자 앱(Standard 접근) |
@@ -493,6 +507,15 @@ Threads 계정은 Threads 로그인으로 연결합니다. Meta 개발자 앱 �
 - Threads에서 올림 연결을 끊으면 그 계정의 토큰을 지우고 '다시 연결 필요'로 표시합니다. Threads에서 데이터 삭제를 요청하면 그 계정과 지표·게시 기록을 지웁니다. 두 요청 모두 앱 시크릿 서명을 확인합니다.
 - 아직 안 되는 것: 인박스의 Threads 답글과 답장, Threads 경쟁사 분석(Threads에는 공개 읽기 API가 없어 경쟁사는 데모 데이터로 둡니다).
 
+### Instagram·Facebook 페이지·LinkedIn 로그인 (OAuth)
+
+Threads와 같은 방식입니다. 관리자가 **설정 > 내 계정**에서 네트워크마다 개발자 앱을 하나씩 등록하면, 사용자는 **계정 연결**에서 **…에서 로그인**을 누릅니다. 개발자 앱에 넣을 주소는 올림이 보여 줍니다.
+
+- **Instagram**(Instagram 로그인을 쓰는 API): Instagram 계정을 프로페셔널 계정(비즈니스·크리에이터, 무료, 공개)으로 바꿉니다. 비즈니스 유형 Meta 앱을 만들고 **Instagram > Instagram 로그인을 사용한 API 설정**을 연 뒤, **비즈니스 로그인 설정**에 리디렉션 URL(`/api/instagram/oauth/callback`), 연결 해제 콜백(`/api/instagram/deauthorize`), 데이터 삭제 요청 URL(`/api/instagram/data-deletion`)을 넣습니다. **Instagram 앱 ID**와 **Instagram 앱 시크릿**을 붙여 넣습니다(또는 `INSTAGRAM_APP_ID`·`INSTAGRAM_APP_SECRET`). 권한은 `instagram_business_basic`·`instagram_business_content_publish`·`instagram_business_manage_insights`입니다. 앱 심사 전에는 Instagram 테스터로 추가한 계정만 연결됩니다. 게시물마다 사진(JPEG, 8MB까지)이나 동영상(MP4·MOV, 릴스로 올림)이 꼭 있어야 합니다. 60일 토큰은 저절로 갱신합니다.
+- **Facebook 페이지**: 페이지를 관리하는 Meta 앱을 만들고 `pages_show_list`·`pages_read_engagement`·`pages_manage_posts` 권한을 추가합니다. 리디렉션 URI(`/api/facebook/oauth/callback`)는 **Facebook 로그인 > 설정 > 유효한 OAuth 리디렉션 URI**에, 연결 해제·데이터 삭제 주소는 앱 설정에 넣습니다. 앱 ID와 앱 시크릿 코드를 붙여 넣습니다(또는 `FACEBOOK_APP_ID`·`FACEBOOK_APP_SECRET`). Facebook 화면에서 고른 페이지 가운데 글을 쓸 수 있는 페이지마다 계정이 하나씩 생깁니다. 이렇게 받은 페이지 토큰은 만료되지 않습니다. 동영상은 아직 안 됩니다.
+- **LinkedIn**(개인 프로필): LinkedIn Developers에서 앱을 만들고(LinkedIn 회사 페이지가 하나 필요, 무료), **Sign In with LinkedIn using OpenID Connect**와 **Share on LinkedIn**을 추가합니다. **Auth**에 리디렉션 URL(`/api/linkedin/oauth/callback`)을 넣고 Client ID와 Primary Client Secret을 붙여 넣습니다(또는 `LINKEDIN_CLIENT_ID`·`LINKEDIN_CLIENT_SECRET`). 권한은 `openid`·`profile`·`w_member_social`입니다. LinkedIn은 로그인을 60일만 유지하고 일반 앱에는 갱신 토큰을 주지 않아, 끝나기 전에 다시 연결해야 합니다. 지표·회사 페이지·동영상은 LinkedIn의 별도 승인이 있어야 해서 지원하지 않습니다.
+- 이 네트워크들에서 아직 안 되는 것: 인박스 답장과 경쟁사 분석(경쟁사는 데모 데이터로 둡니다).
+
 ### 웹에 올리기 (Cloudflare Tunnel)
 
 올림은 늘 켜져 있는 컴퓨터가 필요합니다. DB와 미디어를 스스로 저장하고 예약 글도 스스로 올리기 때문에, 정적 호스팅이나 서버리스에서는 돌릴 수 없습니다. 어디서나 열려면 이 PC에서 그대로 돌리고 앞에 Cloudflare Tunnel을 두는 것이 가장 간단합니다.
@@ -506,11 +529,11 @@ Threads 계정은 Threads 로그인으로 연결합니다. Meta 개발자 앱 �
 - Google 로그인을 쓰면 리디렉션 URI에 `https://ollim.example.com/api/auth/google/callback`을 더합니다.
 - 체험 서버(포트 4410)는 비밀번호가 공개돼 있으니 절대 연결하지 마세요. 바깥 `PUBLIC_URL`이 있으면 올림이 체험 모드를 켜지 않습니다.
 - 이 PC가 꺼지거나 잠자기에 들어가면 사이트와 예약 게시도 멈춥니다.
-- 한 겹 더 잠그려면 앞에 Cloudflare Access를 둘 수 있습니다. 이때 `/l/*`와 `/media/*`(스마트 링크 페이지), `/privacy`(개인정보처리방침), `/mcp`(자체 API 키를 씀), `/api/bluesky/oauth/client-metadata.json`과 `/api/bluesky/oauth/jwks.json`(Bluesky가 읽어 감), `/api/threads/deauthorize`와 `/api/threads/data-deletion`(Meta가 부름)은 열어 둡니다. Threads는 첨부를 `/media/*`에서 받아 갑니다.
+- 한 겹 더 잠그려면 앞에 Cloudflare Access를 둘 수 있습니다. 이때 `/l/*`와 `/media/*`(스마트 링크 페이지), `/privacy`(개인정보처리방침), `/mcp`(자체 API 키를 씀), `/api/bluesky/oauth/client-metadata.json`과 `/api/bluesky/oauth/jwks.json`(Bluesky가 읽어 감), `/api/{threads,instagram,facebook}/deauthorize`와 `/api/{threads,instagram,facebook}/data-deletion`(Meta가 부름)은 열어 둡니다. Threads·Instagram·Facebook은 첨부를 `/media/*`에서 받아 갑니다.
 
 ### 보안
 
-- 비밀번호는 scrypt 해시, Bluesky·Threads 로그인 토큰·소셜 계정 앱 비밀번호·Threads 앱 시크릿·AI API 키(Claude, xAI)·Google 클라이언트 보안 비밀번호·SMTP 비밀번호는 AES-256-GCM으로 암호화, API 키·세션·임시 비밀번호는 해시만 저장합니다.
+- 비밀번호는 scrypt 해시, Bluesky·Threads·Instagram·Facebook·LinkedIn 로그인 토큰·소셜 계정 앱 비밀번호·개발자 앱 시크릿·AI API 키(Claude, xAI)·Google 클라이언트 보안 비밀번호·SMTP 비밀번호는 AES-256-GCM으로 암호화, API 키·세션·임시 비밀번호는 해시만 저장합니다.
 - Windows에서는 암호를 푸는 열쇠 자체를 Windows 계정으로 잠가 둡니다(DPAPI, `data/secret.key.dpapi`). 데이터 폴더를 통째로 가져가도 다른 PC나 다른 Windows 계정에서는 열 수 없습니다. 예전의 평문 `data/secret.key`는 다음에 켤 때 잠그고 지웁니다. 다른 운영체제에서는 `data/secret.key`(권한 600)에 둡니다.
 - 그래서 데이터 폴더 백업은 같은 PC의 같은 Windows 계정에서만 그대로 되살아납니다. 다른 곳에서는 소셜 계정을 다시 연결하고 API 키를 다시 넣어야 합니다. 여러 PC를 오가야 하면 비밀값을 넣기 전에 `OLLIM_SECRET`을 정해 두세요.
 - 상태를 바꾸는 요청은 화면만 붙이는 헤더가 있어야 하고(다른 사이트의 위조 요청 차단), 보안 헤더(CSP)를 겁니다. 로그인은 실패 10번이면 15분 막힙니다.
@@ -530,12 +553,12 @@ server/
   planner.ts      게시물 저장·검사·예약 게시
   sync.ts         계정·경쟁사 연결과 동기화    inbox.ts  인박스
   ai.ts           앱 안의 AI(Claude, Grok)    reports.ts  리포트    linkpage.ts  스마트 링크
-  google.ts       Google 로그인    bluesky-oauth.ts  Bluesky 로그인(OAuth)    threads-oauth.ts  Threads 로그인(OAuth)
-  connectors/     실제 연결(bluesky.ts, threads.ts)
+  google.ts       Google 로그인    bluesky-oauth.ts  Bluesky 로그인(OAuth)    social-oauth.ts   Threads·Instagram·Facebook·LinkedIn 로그인(OAuth)
+  connectors/     실제 연결(bluesky, threads, instagram, facebook, linkedin, meta = Graph API 공통)
   simulate.ts     데모 데이터 시뮬레이터    demo.ts  체험 데이터
   db.ts auth.ts secrets.ts media.ts time.ts networks.ts types.ts ...
 src/              React 화면(pages/에 메뉴별 화면)
-tests/            API·MCP(HTTP·stdio)·Google 로그인·Bluesky 로그인·Threads 로그인·열쇠 보관·AI·계산 테스트(npm test)
+tests/            API·MCP(HTTP·stdio)·Google 로그인·Bluesky 로그인·Threads·Instagram·Facebook·LinkedIn 로그인·열쇠 보관·AI·계산 테스트(npm test)
 data/             app.db, demo.db, media/, secret.key.dpapi 또는 secret.key (git에 넣지 않음)
 ```
 
@@ -554,6 +577,9 @@ data/             app.db, demo.db, media/, secret.key.dpapi 또는 secret.key (g
 | `OLLIM_KEY_STORE` | `file`이면 Windows에서도 새 열쇠를 평문 `data/secret.key`에 둠(권장하지 않음, 이미 잠근 열쇠는 계속 씀) | 없음 |
 | `GOOGLE_CLIENT_ID` · `GOOGLE_CLIENT_SECRET` | Google 로그인 OAuth 클라이언트(화면에서 넣어도 됨) | 없음 |
 | `THREADS_APP_ID` · `THREADS_APP_SECRET` | Threads 로그인용 Meta Threads 앱(화면에서 넣어도 됨) | 없음 |
+| `INSTAGRAM_APP_ID` · `INSTAGRAM_APP_SECRET` | Instagram 앱(Instagram 로그인) | 없음 |
+| `FACEBOOK_APP_ID` · `FACEBOOK_APP_SECRET` | Facebook 페이지용 Meta 앱 | 없음 |
+| `LINKEDIN_CLIENT_ID` · `LINKEDIN_CLIENT_SECRET` | LinkedIn 개발자 앱 | 없음 |
 | `SMTP_HOST` · `SMTP_PORT` · `SMTP_SECURITY` | 비밀번호 초기화 메일을 보낼 서버(화면에서 넣어도 됨). `SMTP_SECURITY`는 `ssl` 또는 `starttls` | 없음 · 465(`ssl`) 또는 587(`starttls`) · `ssl` |
 | `SMTP_USER` · `SMTP_PASSWORD` · `SMTP_FROM` | 메일 서버 로그인과 보내는 사람 주소 | 없음 · 없음 · `SMTP_USER` |
 | `OLLIM_AI_PROVIDER` | 앱 안의 AI, `claude` 또는 `grok`(정하면 고정, 없으면 화면에서 고름). 관리자에게만 적용 | 없음 |

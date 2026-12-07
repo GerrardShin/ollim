@@ -3,16 +3,17 @@ import type { FormEvent } from 'react'
 import { AlertTriangle, CheckCircle2, Hand, Info, Pause, Play, Plug, RefreshCw, ShieldCheck, Trash2, XCircle } from 'lucide-react'
 import type { AccountInput, AccountMode, AccountStatus, AccountSummary } from '../../server/types.ts'
 import { BlueskyAuthLine, BlueskyReconnectButton, useBlueskyLogin, useBlueskyResult } from '../bluesky.tsx'
-import { ThreadsAuthLine, ThreadsReconnectButton, useThreadsLogin, useThreadsResult } from '../threads.tsx'
+import { SocialAuthLine, SocialConnectNotice, SocialReconnectButton, socialGuide, useSocialEnabled, useSocialLogin, useSocialResult } from '../social.tsx'
+import { isSocialNetwork } from '../../server/networks.ts'
 import { NETWORKS, NETWORK_IDS, dateTimeLabel, normalizeNaverBlogId, num, relativeTime, useAction, useBrand } from '../lib.ts'
 import type { Network } from '../lib.ts'
 import { AccountChip, Empty, ExternalLink, Field, Modal, NetworkIcon, PageHead, Segmented, confirmDialog } from '../ui.tsx'
 import './Connections.css'
 
-/** 지금 이 올림에서 실제 연결을 쓸 수 있는지. Threads는 관리자가 Meta 앱을 등록하고 https일 때만 된다. */
+/** 지금 이 올림에서 실제 연결을 쓸 수 있는지. 소셜 로그인 네트워크는 관리자가 개발자 앱을 등록하고 https일 때만 된다. */
 function useLiveAvailable() {
-  const { state } = useBrand()
-  return (network: Network) => NETWORKS[network].live === 'available' || (network === 'threads' && state.threads.enabled)
+  const social = useSocialEnabled()
+  return (network: Network) => NETWORKS[network].live === 'available' || social(network)
 }
 
 export function ConnectionsPage() {
@@ -21,7 +22,7 @@ export function ConnectionsPage() {
   const accounts = [...brand.accounts].sort((a, b) => a.id - b.id)
   const liveAvailable = useLiveAvailable()
   useBlueskyResult()
-  useThreadsResult()
+  useSocialResult()
   const countOf = (network: Network) => accounts.filter((account) => account.network === network).length
 
   return (
@@ -82,7 +83,7 @@ export function ConnectionsPage() {
                   )}
                 </span>
                 <span className="tiny muted cn-note">
-                  {network === 'threads' && liveAvailable(network) ? 'Threads 로그인으로 연결합니다. 글·사진·동영상 게시와 지표를 지원합니다.' : info.liveNote}
+                  {isSocialNetwork(network) && liveAvailable(network) ? socialGuide(network).note : info.liveNote}
                 </span>
                 {count > 0 && <span className="tiny cn-count">이 브랜드에 {count}개 연결됨</span>}
               </button>
@@ -169,7 +170,7 @@ function AccountRow({ account }: { account: AccountSummary }) {
           </p>
         )}
         <BlueskyAuthLine account={account} />
-        <ThreadsAuthLine account={account} />
+        <SocialAuthLine account={account} />
         {account.status === 'error' && account.status_message && (
           <p className="cn-error">
             <AlertTriangle size={14} /> {account.status_message}
@@ -208,7 +209,7 @@ function AccountRow({ account }: { account: AccountSummary }) {
           </ExternalLink>
         )}
         <BlueskyReconnectButton account={account} disabled={busy} />
-        <ThreadsReconnectButton account={account} disabled={busy} />
+        <SocialReconnectButton account={account} disabled={busy} />
         {!manual && (
           <button
             className="btn btn-sm"
@@ -326,9 +327,9 @@ function AddAccountModal({ network, onClose }: { network: Network; onClose: () =
   // Bluesky 실제 연결은 Bluesky 로그인(OAuth)을 먼저 권한다. 쓸 수 없는 주소면 앱 비밀번호만 보인다.
   const [method, setMethod] = useState<'oauth' | 'password'>(network === 'bluesky' && oauth.available ? 'oauth' : 'password')
   const login = useBlueskyLogin()
-  const threadsLogin = useThreadsLogin()
-  const viaThreads = mode === 'live' && network === 'threads'
-  const viaOAuth = mode === 'live' && method === 'oauth' && !viaThreads
+  const socialLogin = useSocialLogin(network)
+  const viaSocial = mode === 'live' && isSocialNetwork(network)
+  const viaOAuth = mode === 'live' && method === 'oauth' && !viaSocial
   const [handle, setHandle] = useState('')
   const [displayName, setDisplayName] = useState('')
   const [appPassword, setAppPassword] = useState('')
@@ -338,9 +339,9 @@ function AddAccountModal({ network, onClose }: { network: Network; onClose: () =
 
   const submit = (event: FormEvent) => {
     event.preventDefault()
-    if (viaThreads) {
+    if (viaSocial) {
       setError('')
-      return threadsLogin.begin({ brand_id: brand.id })
+      return socialLogin.begin({ brand_id: brand.id })
     }
     let cleaned = handle.trim().replace(/^@+/, '')
     // Bluesky는 'name'만 적어도 기본 주소(name.bsky.social)로 알아듣게 한다.
@@ -376,9 +377,9 @@ function AddAccountModal({ network, onClose }: { network: Network; onClose: () =
       footer={
         <>
           <button className="btn" onClick={onClose}>취소</button>
-          <button className="btn btn-primary" type="submit" form="cn-add-form" disabled={add.isPending || login.pending || threadsLogin.pending}>
-            {viaThreads
-              ? threadsLogin.pending ? 'Threads로 이동 중…' : 'Threads에서 로그인'
+          <button className="btn btn-primary" type="submit" form="cn-add-form" disabled={add.isPending || login.pending || socialLogin.pending}>
+            {viaSocial
+              ? socialLogin.pending ? `${info.label}로 이동 중…` : `${info.label}에서 로그인`
               : viaOAuth
               ? login.pending ? 'Bluesky로 이동 중…' : 'Bluesky에서 로그인'
               : add.isPending ? (mode === 'live' ? '연결 확인 중…' : '추가 중…') : mode === 'live' ? '연결하기' : '데모 계정 추가'}
@@ -404,7 +405,7 @@ function AddAccountModal({ network, onClose }: { network: Network; onClose: () =
           <div className="notice warning">
             <AlertTriangle size={16} />
             <span>
-              {network === 'threads' && state.threads.reason ? state.threads.reason : info.liveNote} 지금은 <strong>데모 계정</strong>으로 기능을 체험할 수 있습니다.
+              {isSocialNetwork(network) && state.social_login[network]?.reason ? state.social_login[network].reason : info.liveNote} 지금은 <strong>데모 계정</strong>으로 기능을 체험할 수 있습니다.
             </span>
           </div>
         )}
@@ -433,23 +434,8 @@ function AddAccountModal({ network, onClose }: { network: Network; onClose: () =
 
         {/* 공용 Segmented 버튼은 type이 없어 폼 안에 두면 제출된다. 그래서 입력 칸만 폼으로 감싼다. */}
         <form id="cn-add-form" onSubmit={submit}>
-        {viaThreads ? (
-          <div className="stack">
-            <div className="notice">
-              <ShieldCheck size={16} />
-              <span>
-                Threads 화면으로 넘어가 로그인하고 허락하면 이 화면으로 돌아옵니다. 올림은 비밀번호를 받지 않고{' '}
-                <strong>프로필 읽기·글 올리기·지표 읽기</strong> 권한만 받습니다. 글 지우기·답글 관리·DM은 할 수 없습니다.
-              </span>
-            </div>
-            <div className="notice warning">
-              <AlertTriangle size={16} />
-              <span>
-                Meta 앱 심사를 받기 전에는 앱에 'Threads 테스터'로 초대돼 초대를 수락한 계정만 연결할 수 있습니다. 사진·동영상은 JPG·PNG·MP4·MOV만 올릴 수 있고,
-                로그인은 60일 유지되며 올림이 켜져 있고 계정이 일시정지 상태가 아니면 저절로 늘어납니다.
-              </span>
-            </div>
-          </div>
+        {viaSocial && isSocialNetwork(network) ? (
+          <SocialConnectNotice network={network} />
         ) : viaOAuth ? (
           <div>
             <Field label="핸들 (선택)" htmlFor="cn-handle" hint="적으면 Bluesky 로그인 화면에 미리 채워집니다. 비워 두면 Bluesky 화면에서 계정을 고릅니다.">
