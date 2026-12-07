@@ -405,7 +405,7 @@ function AddAccountModal({ network, onClose }: { network: Network; onClose: () =
           <div className="notice warning">
             <AlertTriangle size={16} />
             <span>
-              {isSocialNetwork(network) && state.social_login[network]?.reason ? state.social_login[network].reason : info.liveNote} 지금은 <strong>데모 계정</strong>으로 기능을 체험할 수 있습니다.
+              {(isSocialNetwork(network) && state.social_login?.[network]?.reason) || info.liveNote} 지금은 <strong>데모 계정</strong>으로 기능을 체험할 수 있습니다.
             </span>
           </div>
         )}

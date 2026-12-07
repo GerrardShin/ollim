@@ -105,7 +105,8 @@ export const socialGuide = (network: SocialNetwork) => GUIDES[network]
 /** 지금 이 올림에서 그 네트워크의 소셜 로그인을 쓸 수 있는지 */
 export function useSocialEnabled() {
   const { state } = useBrand()
-  return (network: string) => isSocialNetwork(network) && !!state.social_login[network]?.enabled
+  // 서버가 이 정보를 보내지 않는 예전 버전이어도(화면만 먼저 바뀐 경우) 멈추지 않게 없으면 꺼진 것으로 본다.
+  return (network: string) => isSocialNetwork(network) && !!state.social_login?.[network]?.enabled
 }
 
 /** 소셜 로그인에서 돌아온 결과(?{네트워크}=, ?{네트워크}_error=)를 알림으로 보여 주고 주소에서 지운다. */
