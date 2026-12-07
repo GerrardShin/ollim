@@ -239,7 +239,7 @@ export async function addCompetitor(ctx: Ctx, brandId: number, network: Network,
   const connector = liveConnector(network)
   const now = Date.now()
   let fetched: { profile: ProfileSnapshot; posts: PostSnapshot[] } | null = null
-  if (connector) {
+  if (connector?.fetchPublic) {
     try {
       fetched = await connector.fetchPublic(handle)
       handle = fetched.profile.handle
@@ -267,7 +267,7 @@ export async function syncCompetitor(ctx: Ctx, id: number, now = Date.now()): Pr
     advanceDemoCompetitor(ctx, competitor, now)
   } else {
     const connector = liveConnector(competitor.network)
-    if (!connector) throw new AppError(400, '이 네트워크는 공개 데이터를 가져올 수 없습니다.')
+    if (!connector?.fetchPublic) throw new AppError(400, '이 네트워크는 공개 데이터를 가져올 수 없습니다.')
     try {
       const { profile, posts } = await connector.fetchPublic(competitor.handle)
       applyPublic(ctx, competitor, profile, posts, now)

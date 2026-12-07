@@ -34,6 +34,11 @@
 // GET    /bluesky/oauth/callback             Bluesky가 돌려보내는 주소(로그인 없이). 끝나면 /connections 로 보낸다
 //                                            (성공하면 ?bluesky=connected|reconnected|upgraded, 실패하면 ?bluesky_error=코드)
 // GET    /bluesky/oauth/client-metadata.json · GET /bluesky/oauth/jwks.json   PUBLIC_URL이 https일 때 Bluesky가 읽어 가는 클라이언트 정보
+// POST   /threads/oauth/start {brand_id, account_id?} → { url }  (Threads 로그인 화면 주소. account_id면 그 계정을 다시 연결)
+// GET    /threads/oauth/callback             Threads가 돌려보내는 주소. 끝나면 /connections 로 보낸다
+//                                            (성공하면 ?threads=connected|reconnected, 실패하면 ?threads_error=코드)
+// POST   /threads/deauthorize · POST /threads/data-deletion   Meta가 보내는 연결 해제·데이터 삭제 알림(signed_request, 로그인 없이)
+// GET    /threads · PUT /threads {app_id,app_secret} · DELETE /threads → ThreadsStatus  (관리자: Threads 앱 설정)
 //
 // GET    /brands/:id/overview?from&to        → BrandOverview
 // GET    /accounts/:id/analytics?from&to     → AccountAnalytics
@@ -152,6 +157,21 @@ export interface BlueskyOAuthStatus {
   reason: string
 }
 
+/** Threads 로그인(Meta 앱) 상태. enabled면 계정 연결 화면에서 Threads 로그인을 쓸 수 있다. */
+export interface ThreadsStatus {
+  enabled: boolean
+  /** 앱 ID·시크릿이 있는지(https가 아니어도 true일 수 있다) */
+  configured: boolean
+  source: 'env' | 'settings' | null
+  app_id: string | null
+  /** Meta 앱 대시보드에 넣을 주소들(관리자에게만 보인다) */
+  redirect_uri: string
+  deauthorize_url: string
+  data_deletion_url: string
+  /** 쓸 수 없을 때 그 까닭 */
+  reason: string
+}
+
 export interface GoogleStatus {
   /** 클라이언트 ID·보안 비밀번호가 있어 'Google로 로그인'을 쓸 수 있는지 */
   enabled: boolean
@@ -225,6 +245,8 @@ export interface AppState {
   google: { enabled: boolean; redirect_uri: string }
   ai: AiStatus
   bluesky_oauth: BlueskyOAuthStatus
+  /** Threads 로그인을 쓸 수 있는지(Meta 앱이 등록되고 https 공개 주소일 때) */
+  threads: { enabled: boolean; reason: string }
   /** 로그인 화면에 '비밀번호를 잊으셨나요?'를 보여 줄지(메일 설정이 있고 체험 모드가 아닐 때) */
   password_reset: { enabled: boolean; minutes: number }
   /** 비밀값을 잠그는 열쇠를 둔 곳(env: OLLIM_SECRET, dpapi: Windows 계정으로 잠금, file: 평문 파일) */
@@ -321,7 +343,7 @@ export interface AccountSummary {
   last_synced_at: Millis | null
   /** 데모 계정은 실제로 없는 주소일 수 있다 */
   profile_url: string
-  /** 실제 계정의 로그인 방식(oauth: Bluesky 로그인, password: 앱 비밀번호). 데모 계정은 null */
+  /** 실제 계정의 로그인 방식(oauth: Bluesky·Threads 로그인, password: Bluesky 앱 비밀번호). 데모 계정은 null */
   auth: 'oauth' | 'password' | null
   /** 로그인이 끝나는 때(Bluesky 로그인을 이 PC에서 연결했을 때만). 모르면 null */
   auth_expires_at: Millis | null

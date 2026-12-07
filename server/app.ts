@@ -16,6 +16,9 @@ import {
   hashPassword, listApiKeys, recordLoginFailure, revokeApiKey, sessionUser, touchLogin, verifyPassword,
 } from './auth.ts'
 import { blueskyClientMetadata, blueskyJwks, blueskyOAuthStatus, finishBlueskyOAuth, pruneBlueskySessions, startBlueskyOAuth } from './bluesky-oauth.ts'
+import {
+  deauthorizeThreadsUser, deleteThreadsUserData, finishThreadsOAuth, readSignedRequest, removeThreadsConfig, saveThreadsConfig, startThreadsOAuth, threadsStatus,
+} from './threads-oauth.ts'
 import { createBrand, deleteBrand, updateBrand } from './brands.ts'
 import { PROJECT_DIR } from './context.ts'
 import { DEMO_LOGIN } from './demo.ts'
@@ -77,6 +80,8 @@ const Schemas = {
   }),
   accountPatch: z.object({ status: z.enum(['ok', 'paused']) }),
   blueskyOAuth: z.object({ brand_id: ID, handle: z.string().max(120).optional(), account_id: ID.optional() }),
+  threadsOAuth: z.object({ brand_id: ID, account_id: ID.optional() }),
+  threads: z.object({ app_id: z.string().max(100), app_secret: z.string().max(200) }),
   planned: z.object({
     text: z.string().max(70_000),
     media: z.array(z.object({ url: z.string().max(2000), kind: z.enum(['image', 'video']), alt: z.string().max(1000).default(''), name: z.string().max(200).optional() })).max(10),
@@ -213,6 +218,26 @@ export function createApp(ctx: Ctx, options: { secureCookie: boolean }) {
     return handleMcpHttp(ctx, c.req.raw, caller)
   })
 
+  // Meta가 보내는 Threads 연결 해제·데이터 삭제 알림. 로그인 쿠키·우리 화면 헤더가 없으므로 API 검사보다 먼저 둔다.
+  // 본문의 signed_request를 앱 시크릿으로 확인한 것만 받는다.
+  const signedUser = async (c: Context) => {
+    const body = await c.req.parseBody().catch(() => ({}) as Record<string, unknown>)
+    const signed = typeof body.signed_request === 'string' ? body.signed_request : null
+    return readSignedRequest(ctx, signed)
+  }
+  const metaLimit = bodyLimit({ maxSize: 64 * 1024, onError: (c) => c.json({ error: '요청이 너무 큽니다.' }, 413) })
+  app.post('/api/threads/deauthorize', metaLimit, async (c) => {
+    const userId = await signedUser(c)
+    if (!userId) return c.json({ error: '서명이 맞지 않습니다.' }, 400)
+    deauthorizeThreadsUser(ctx, userId)
+    return c.json({ ok: true })
+  })
+  app.post('/api/threads/data-deletion', metaLimit, async (c) => {
+    const userId = await signedUser(c)
+    if (!userId) return c.json({ error: '서명이 맞지 않습니다.' }, 400)
+    return c.json(deleteThreadsUserData(ctx, userId))
+  })
+
   // ───────────── API ─────────────
 
   const api = new Hono<Env>()
@@ -245,6 +270,7 @@ export function createApp(ctx: Ctx, options: { secureCookie: boolean }) {
       google: { enabled: googleOn(), redirect_uri: googleRedirectUri(ctx) },
       ai: aiStatus(ctx, user ? viewerOf(user) : null),
       bluesky_oauth: blueskyOAuthStatus(ctx),
+      threads: (({ enabled, reason }) => ({ enabled, reason }))(threadsStatus(ctx)),
       password_reset: { enabled: passwordResetEnabled(ctx), minutes: RESET_MINUTES },
       key_store: ctx.secrets.store,
       version: ctx.version,
@@ -372,7 +398,7 @@ export function createApp(ctx: Ctx, options: { secureCookie: boolean }) {
   // Bluesky 로그인(OAuth)에서 돌아오는 주소. 이 PC 방식이면 127.0.0.1로 들어와 로그인 쿠키가 없다.
   // 그래서 시작할 때 서버에 암호화해 저장해 둔 요청(state: 한 번만 쓸 수 있고 한 시간 뒤 버림)으로 누가 시작했는지 확인한다.
   api.get('/bluesky/oauth/callback', async (c) => {
-    const result = await finishBlueskyOAuth(ctx, new URL(c.req.url).searchParams)
+    const result = await finishBlueskyOAuth(ctx, new URL(c.req.url).searchParams, sessionUser(ctx.db, getCookie(c, SESSION_COOKIE))?.id ?? null)
     if (result.ok) {
       try {
         await syncAccount(ctx, result.accountId)
@@ -381,6 +407,20 @@ export function createApp(ctx: Ctx, options: { secureCookie: boolean }) {
       }
     }
     const query = result.ok ? `bluesky=${result.outcome}` : `bluesky_error=${result.code}`
+    return c.redirect(`${ctx.baseUrl}/connections?${query}`, 302)
+  })
+
+  // Threads 로그인에서 돌아오는 주소. 시작할 때 서버에 저장해 둔 요청(state: 한 번만, 15분)으로 누가 시작했는지 확인한다.
+  api.get('/threads/oauth/callback', async (c) => {
+    const result = await finishThreadsOAuth(ctx, new URL(c.req.url).searchParams, sessionUser(ctx.db, getCookie(c, SESSION_COOKIE))?.id ?? null)
+    if (result.ok) {
+      try {
+        await syncAccount(ctx, result.accountId)
+      } catch {
+        // 첫 동기화 실패는 계정 상태(오류 메시지)에 남기고 연결 자체는 유지한다.
+      }
+    }
+    const query = result.ok ? `threads=${result.outcome}` : `threads_error=${result.code}`
     return c.redirect(`${ctx.baseUrl}/connections?${query}`, 302)
   })
 
@@ -467,6 +507,10 @@ export function createApp(ctx: Ctx, options: { secureCookie: boolean }) {
   api.post('/bluesky/oauth/start', async (c) => {
     const body = await readBody(c, Schemas.blueskyOAuth)
     return c.json({ url: await startBlueskyOAuth(ctx, c.get('user').id, body) })
+  })
+  api.post('/threads/oauth/start', async (c) => {
+    const body = await readBody(c, Schemas.threadsOAuth)
+    return c.json({ url: startThreadsOAuth(ctx, c.get('user').id, body) })
   })
 
   // 분석
@@ -627,6 +671,19 @@ export function createApp(ctx: Ctx, options: { secureCookie: boolean }) {
   api.delete('/google', (c) => {
     adminOnly(c)
     return c.json(removeGoogleConfig(ctx, actor(c)))
+  })
+  // Threads 앱(Meta 개발자 앱) 설정. 올림 전체에 하나라 관리자만 본다.
+  api.get('/threads', (c) => {
+    adminOnly(c)
+    return c.json(threadsStatus(ctx))
+  })
+  api.put('/threads', async (c) => {
+    adminOnly(c)
+    return c.json(saveThreadsConfig(ctx, await readBody(c, Schemas.threads), actor(c)))
+  })
+  api.delete('/threads', (c) => {
+    adminOnly(c)
+    return c.json(removeThreadsConfig(ctx, actor(c)))
   })
   api.delete('/me/google', (c) => {
     unlinkGoogle(ctx, c.get('user'))

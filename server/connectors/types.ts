@@ -48,6 +48,8 @@ export interface PublishMedia {
   mime: string
   data: Buffer
   alt: string
+  /** 바깥에서 받아 갈 수 있는 파일 주소(올림 주소 + /media/…). Threads처럼 파일 대신 주소를 넘기는 네트워크가 쓴다. */
+  url?: string
 }
 
 export interface PublishInput {
@@ -68,8 +70,12 @@ export interface LiveAccountRef {
   handle: string
   externalId: string
   credentials: Record<string, string>
+  /** 지금 저장된 팔로워 수(새로 못 받았을 때 그대로 두는 데 쓴다) */
+  followers?: number
   /** Bluesky 로그인(OAuth)으로 연결한 계정이면 요청 통로를 연다. 앱 비밀번호 계정은 없다. */
   oauth?: () => Promise<OAuthChannel>
+  /** Threads처럼 접근 토큰을 쓰는 OAuth 계정이면 쓸 수 있는 토큰을 준다(곧 끝나면 갱신한 뒤). */
+  accessToken?: () => Promise<string>
 }
 
 /** 공식 API로 실제 계정과 연결하는 커넥터 */
@@ -79,15 +85,20 @@ export interface LiveConnector {
   fetchAccount(account: LiveAccountRef): Promise<{ profile: ProfileSnapshot; posts: PostSnapshot[]; inbox: InboxSnapshot[] }>
   publish(account: LiveAccountRef, input: PublishInput): Promise<{ externalId: string; url: string }>
   reply(account: LiveAccountRef, ref: string, text: string): Promise<{ externalId: string; url: string }>
-  /** 로그인 없이 공개 프로필·게시물을 읽는다(경쟁사 분석용) */
-  fetchPublic(handle: string): Promise<{ profile: ProfileSnapshot; posts: PostSnapshot[] }>
+  /** 로그인 없이 공개 프로필·게시물을 읽는다(경쟁사 분석용). 공개 API가 없는 네트워크(Threads)는 없다. */
+  fetchPublic?(handle: string): Promise<{ profile: ProfileSnapshot; posts: PostSnapshot[] }>
 }
 
-/** 커넥터 오류. auth가 true면 자격 증명 문제라 계정을 '오류' 상태로 바꾼다. */
+/**
+ * 커넥터 오류. auth가 true면 자격 증명 문제라 계정을 '오류' 상태로 바꾼다.
+ * retry가 false면 다시 시도하지 않는다(예: 올리기 요청은 보냈는데 답을 못 받아, 다시 하면 같은 글이 두 번 올라갈 수 있을 때).
+ */
 export class ConnectorError extends Error {
   auth: boolean
-  constructor(message: string, auth = false) {
+  retry: boolean
+  constructor(message: string, auth = false, retry = true) {
     super(message)
     this.auth = auth
+    this.retry = retry
   }
 }

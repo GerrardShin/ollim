@@ -47,7 +47,7 @@ const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]'])
 const ENDED = 'Bluesky 로그인이 끝났습니다(유지 기간이 지났거나 Bluesky에서 연결을 끊었습니다). 계정 연결 화면에서 다시 연결해 주세요.'
 const MOVED = '올림 주소(PUBLIC_URL)가 이 계정을 연결할 때와 달라 Bluesky 로그인을 쓸 수 없습니다. 주소를 되돌리거나 계정 연결 화면에서 다시 연결해 주세요.'
 
-export type BlueskyOAuthErrorCode = 'denied' | 'expired' | 'mismatch' | 'duplicate' | 'failed'
+export type BlueskyOAuthErrorCode = 'denied' | 'expired' | 'mismatch' | 'duplicate' | 'session' | 'failed'
 export type BlueskyOAuthResult =
   | { ok: true; outcome: 'connected' | 'reconnected' | 'upgraded'; accountId: number; brandId: number }
   | { ok: false; code: BlueskyOAuthErrorCode; brandId: number | null }
@@ -217,7 +217,7 @@ export function processLock(ctx: Ctx): RuntimeLock {
       const now = Date.now()
       ctx.db.run('DELETE FROM locks WHERE name = ? AND expires_at < ?', name, now)
       if (ctx.db.run('INSERT OR IGNORE INTO locks (name, owner, expires_at) VALUES (?, ?, ?)', name, owner, now + LOCK_TTL).changes === 1) break
-      if (now > deadline) throw new Error('다른 작업이 Bluesky 로그인 정보를 갱신하는 중입니다. 잠시 뒤에 다시 시도해 주세요.')
+      if (now > deadline) throw new Error('다른 작업이 같은 로그인 정보를 갱신하는 중입니다. 잠시 뒤에 다시 시도해 주세요.')
       await new Promise((resolve) => setTimeout(resolve, 80 + Math.random() * 80))
     }
     try {
@@ -281,8 +281,12 @@ function parseFlow(raw: string | null | undefined): FlowState | null {
   }
 }
 
-/** Bluesky에서 돌아온 요청을 마무리하고 계정을 만들거나 바꾼다. 실패해도 예외 대신 이유 코드를 돌려준다. */
-export async function finishBlueskyOAuth(ctx: Ctx, params: URLSearchParams): Promise<BlueskyOAuthResult> {
+/**
+ * Bluesky에서 돌아온 요청을 마무리하고 계정을 만들거나 바꾼다. 실패해도 예외 대신 이유 코드를 돌려준다.
+ * sessionUserId는 돌아온 브라우저의 로그인 사용자다. web 방식(https)은 같은 주소로 돌아오므로 시작한 사람과 같은지 확인한다
+ * (남에게 로그인 링크를 보내 그 사람의 계정을 붙이는 일을 막는다). 이 PC 방식은 127.0.0.1로 돌아와 쿠키가 없어 확인할 수 없다.
+ */
+export async function finishBlueskyOAuth(ctx: Ctx, params: URLSearchParams, sessionUserId: number | null = null): Promise<BlueskyOAuthResult> {
   let client: NodeOAuthClient
   let session: OAuthSession
   let rawState: string | null
@@ -305,6 +309,10 @@ export async function finishBlueskyOAuth(ctx: Ctx, params: URLSearchParams): Pro
   if (!flow || userName === undefined || !ctx.db.get('SELECT 1 FROM brands WHERE id = ? AND owner_id = ?', flow.brand, flow.user)) {
     await pruneBlueskySessions(ctx)
     return { ok: false, code: 'failed', brandId: null }
+  }
+  if (blueskyOAuthStatus(ctx).mode === 'web' && sessionUserId !== flow.user) {
+    await pruneBlueskySessions(ctx)
+    return { ok: false, code: 'session', brandId: null }
   }
 
   const profile = await blueskyProfile(did).catch(() => null)

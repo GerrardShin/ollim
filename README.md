@@ -48,7 +48,8 @@ Every chart has a "view as table" option. Dark mode and phone screens are suppor
 | Network | Now | Needed for a live connection |
 |---|---|---|
 | **Bluesky** | **Live**: posting (text and up to 4 photos), follower and post metrics, comment and mention inbox, replies, public-account competitor analysis | Bluesky sign-in (OAuth, recommended) or handle + app password |
-| Instagram · Facebook · Threads | Demo account | Meta developer app and permission review |
+| **Threads** | **Live** once an admin registers a Meta app: posting (text, photos, videos, carousels up to 10), follower and post metrics (views, likes, replies, reposts) | Threads sign-in (OAuth) with a Meta developer app, and Ollim on a public `https://` address |
+| Instagram · Facebook | Demo account | Meta developer app and permission review |
 | X | Demo account | Paid X API plan (Basic or higher) |
 | LinkedIn | Demo account | Community Management API approval |
 | TikTok | Demo account | Content Posting API approval |
@@ -195,6 +196,22 @@ You can connect a Bluesky account without giving Ollim any password. In **Connec
 - An account connected with an app password can be switched with **Switch to Bluesky sign-in**. Ollim then deletes the stored app password; revoke it in Bluesky's settings as well.
 - Removing an account asks Bluesky to revoke its sign-in.
 
+### Threads sign-in (OAuth)
+
+Threads accounts connect through Threads sign-in. One Meta developer app serves the whole Ollim, so an admin sets it up once.
+
+1. Ollim must be on a public `https://` address (`PUBLIC_URL`, see the next section). Meta only redirects to https, and Threads downloads photos and videos from Ollim's `/media/` addresses.
+2. Create an app at [Meta for Developers](https://developers.facebook.com/apps/creation/) with the **Access the Threads API** use case. Under the use case's permissions add `threads_basic`, `threads_content_publish` and `threads_manage_insights`.
+3. In **Settings > My account > Threads**, Ollim shows three addresses. Put them in the use case's settings: **Valid OAuth redirect URIs** (`{PUBLIC_URL}/api/threads/oauth/callback`), **Deauthorize callback URL** (`/api/threads/deauthorize`) and **Data deletion request URL** (`/api/threads/data-deletion`). Then paste the **Threads app ID** and **Threads app secret** from the same page into Ollim (or set `THREADS_APP_ID` and `THREADS_APP_SECRET`).
+4. Until the app passes Meta's App Review, only accounts added under **App roles > Roles** as **Threads Tester** can connect. The tester accepts the invitation in Threads under **Settings > Account > Website permissions**.
+5. In **Connections > Threads**, choose **Sign in with Threads**.
+
+- Ollim asks only for profile, publishing and insights permissions. It cannot delete posts, manage replies or read messages.
+- The token lasts 60 days. While Ollim is running, metric syncs renew it when fewer than 30 days are left, so you do not need to sign in again.
+- Photos must be JPG or PNG (up to 8MB), videos MP4 or MOV. Several attachments become a carousel. A link becomes a preview card only on text-only posts.
+- If someone disconnects Ollim in Threads, Ollim deletes that account's token and marks it for reconnection. A data deletion request from Threads deletes the account with its metrics and post history. Both requests are checked with the app secret signature.
+- Not yet supported: Threads replies in the inbox, and Threads competitor analysis (Threads has no public read API; competitors stay demo data).
+
 ### Putting Ollim on the web (Cloudflare Tunnel)
 
 Ollim needs a computer that stays on: it keeps its own database and media and publishes scheduled posts itself, so static hosting and serverless platforms cannot run it. The simplest way to reach it from anywhere is to keep it on this PC and put a Cloudflare Tunnel in front of it.
@@ -208,11 +225,11 @@ Ollim needs a computer that stays on: it keeps its own database and media and pu
 - If you use Google sign-in, add `https://ollim.example.com/api/auth/google/callback` as a redirect URI.
 - Never expose the demo server (port 4410), because its password is public. Ollim refuses to start demo mode with an outside `PUBLIC_URL`.
 - The site and scheduled posts stop while this PC is off or asleep.
-- For an extra lock you can put Cloudflare Access in front. Leave these paths open: `/l/*` and `/media/*` (smart link pages), `/privacy` (privacy policy), `/mcp` (uses its own API key), and `/api/bluesky/oauth/client-metadata.json` and `/api/bluesky/oauth/jwks.json` (read by Bluesky).
+- For an extra lock you can put Cloudflare Access in front. Leave these paths open: `/l/*` and `/media/*` (smart link pages), `/privacy` (privacy policy), `/mcp` (uses its own API key), `/api/bluesky/oauth/client-metadata.json` and `/api/bluesky/oauth/jwks.json` (read by Bluesky), and `/api/threads/deauthorize` and `/api/threads/data-deletion` (called by Meta). Threads also downloads attachments from `/media/*`.
 
 ### Security
 
-- Passwords are hashed with scrypt. Bluesky sign-in tokens, social app passwords, AI API keys (Claude, xAI), the Google client secret and the SMTP password are encrypted with AES-256-GCM. Only hashes of API keys, sessions and temporary passwords are stored.
+- Passwords are hashed with scrypt. Bluesky and Threads sign-in tokens, social app passwords, the Threads app secret, AI API keys (Claude, xAI), the Google client secret and the SMTP password are encrypted with AES-256-GCM. Only hashes of API keys, sessions and temporary passwords are stored.
 - On Windows, the encryption key itself is locked to your Windows account with DPAPI (`data/secret.key.dpapi`). A copy of the data folder cannot be opened on another PC or under another Windows account. An older plain `data/secret.key` is locked and removed on the next start. On other systems the key stays in `data/secret.key` (mode 600).
 - Because of that, a backup of the data folder restores only on the same PC and Windows account. Anywhere else you reconnect social accounts and re-enter API keys. If you need to move between machines, set `OLLIM_SECRET` before saving any secrets.
 - State-changing requests need a header only the web app sends (blocks cross-site request forgery), and a Content Security Policy is set. Ten failed sign-ins lock sign-in for 15 minutes.
@@ -232,12 +249,12 @@ server/
   planner.ts      saving, checking and scheduled publishing of posts
   sync.ts         account and competitor connection and sync    inbox.ts  inbox
   ai.ts           in-app AI (Claude, Grok)    reports.ts  reports    linkpage.ts  smart link
-  google.ts       Google sign-in    bluesky-oauth.ts  Bluesky sign-in (OAuth)
-  connectors/     live connections (bluesky.ts)
+  google.ts       Google sign-in    bluesky-oauth.ts  Bluesky sign-in (OAuth)    threads-oauth.ts  Threads sign-in (OAuth)
+  connectors/     live connections (bluesky.ts, threads.ts)
   simulate.ts     demo data simulator    demo.ts  demo data
   db.ts auth.ts secrets.ts media.ts time.ts networks.ts types.ts ...
 src/              React app (one screen per menu in pages/)
-tests/            API, MCP (HTTP and stdio), Google sign-in, Bluesky sign-in, key storage, AI and calculation tests (npm test)
+tests/            API, MCP (HTTP and stdio), Google sign-in, Bluesky sign-in, Threads sign-in, key storage, AI and calculation tests (npm test)
 data/             app.db, demo.db, media/, secret.key.dpapi or secret.key (not in git)
 ```
 
@@ -255,6 +272,7 @@ In real mode, Ollim also reads `.env` in the project folder (see `.env.example`)
 | `OLLIM_SECRET` | Passphrase the encryption key is made from (otherwise a random key in `data/secret.key.dpapi` on Windows, or `data/secret.key`) | none |
 | `OLLIM_KEY_STORE` | `file` keeps a new key in plain `data/secret.key` even on Windows (not recommended; a key that is already locked keeps being used) | none |
 | `GOOGLE_CLIENT_ID` · `GOOGLE_CLIENT_SECRET` | OAuth client for Google sign-in (can also be set on the page) | none |
+| `THREADS_APP_ID` · `THREADS_APP_SECRET` | Meta Threads app for Threads sign-in (can also be set on the page) | none |
 | `SMTP_HOST` · `SMTP_PORT` · `SMTP_SECURITY` | Mail server for password reset emails (can also be set on the page). `SMTP_SECURITY` is `ssl` or `starttls` | none · 465 (`ssl`) or 587 (`starttls`) · `ssl` |
 | `SMTP_USER` · `SMTP_PASSWORD` · `SMTP_FROM` | Mail server sign-in and sender address | none · none · `SMTP_USER` |
 | `OLLIM_AI_PROVIDER` | In-app AI provider, `claude` or `grok` (fixes it; otherwise picked on the page). Admins only | none |
@@ -320,7 +338,8 @@ Stack: Node.js 24 (TypeScript run directly, Hono, built-in `node:sqlite`) · Rea
 | 네트워크 | 지금 | 실제 연결에 필요한 것 |
 |---|---|---|
 | **Bluesky** | **실제 연결**: 게시(글·사진 4장까지), 팔로워·게시물 지표 수집, 댓글·멘션 인박스, 답장, 공개 계정 경쟁사 분석 | Bluesky 로그인(OAuth, 권장) 또는 핸들 + 앱 비밀번호 |
-| Instagram · Facebook · Threads | 데모 계정 | Meta 개발자 앱과 권한 심사 |
+| **Threads** | 관리자가 Meta 앱을 등록하면 **실제 연결**: 게시(글·사진·동영상·캐러셀 10장까지), 팔로워·게시물 지표(조회·좋아요·답글·리포스트) | Meta 개발자 앱과 Threads 로그인(OAuth), 올림이 `https://` 공개 주소일 것 |
+| Instagram · Facebook | 데모 계정 | Meta 개발자 앱과 권한 심사 |
 | X | 데모 계정 | X API 유료 요금제(Basic 이상) |
 | LinkedIn | 데모 계정 | Community Management API 승인 |
 | TikTok | 데모 계정 | Content Posting API 승인 |
@@ -458,6 +477,22 @@ claude mcp add --transport http ollim http://localhost:4400/mcp --header "Author
 - 앱 비밀번호로 연결한 계정은 **Bluesky 로그인으로 바꾸기**로 옮길 수 있습니다. 이때 올림에 저장한 앱 비밀번호는 지우니, Bluesky 설정에서도 그 앱 비밀번호를 폐기해 주세요.
 - 계정 연결을 해제하면 Bluesky에도 로그인 폐기를 요청합니다.
 
+### Threads 로그인 (OAuth)
+
+Threads 계정은 Threads 로그인으로 연결합니다. Meta 개발자 앱 하나를 올림 전체가 함께 쓰므로 관리자가 한 번만 설정합니다.
+
+1. 올림이 `https://` 공개 주소(`PUBLIC_URL`, 다음 절 참고)로 열려 있어야 합니다. Meta는 https로만 돌려보내고, Threads는 사진·동영상을 올림의 `/media/` 주소에서 직접 받아 갑니다.
+2. [Meta for Developers](https://developers.facebook.com/apps/creation/)에서 사용 사례 **Threads API 액세스**로 앱을 만들고, 사용 사례 권한에 `threads_basic`·`threads_content_publish`·`threads_manage_insights`를 추가합니다.
+3. 올림의 **설정 > 내 계정 > Threads 연결**에 나오는 주소 세 개를 사용 사례 설정에 넣습니다. **올바른 OAuth 리디렉션 URI**(`{PUBLIC_URL}/api/threads/oauth/callback`), **연결 해제 콜백 URL**(`/api/threads/deauthorize`), **데이터 삭제 요청 URL**(`/api/threads/data-deletion`)입니다. 같은 화면의 **Threads 앱 ID**와 **Threads 앱 시크릿**을 올림에 붙여 넣습니다(또는 `THREADS_APP_ID`·`THREADS_APP_SECRET` 환경 변수).
+4. Meta 앱 심사를 받기 전에는 **앱 역할 > 역할**에서 **Threads 테스터**로 추가한 계정만 연결할 수 있습니다. 그 계정은 Threads의 **설정 > 계정 > 웹사이트 권한**에서 초대를 수락합니다.
+5. **계정 연결 > Threads**에서 **Threads에서 로그인**을 누릅니다.
+
+- 올림은 프로필 읽기·글 올리기·지표 읽기 권한만 받습니다. 글 지우기·답글 관리·메시지 읽기는 할 수 없습니다.
+- 토큰은 60일 유지됩니다. 올림이 켜져 있으면 지표 동기화 때 30일 안쪽으로 남은 토큰을 갱신하므로 다시 로그인할 필요가 없습니다.
+- 사진은 JPG·PNG(8MB까지), 동영상은 MP4·MOV만 됩니다. 첨부가 여러 개면 캐러셀로 올립니다. 링크 미리보기 카드는 글만 올릴 때 붙습니다.
+- Threads에서 올림 연결을 끊으면 그 계정의 토큰을 지우고 '다시 연결 필요'로 표시합니다. Threads에서 데이터 삭제를 요청하면 그 계정과 지표·게시 기록을 지웁니다. 두 요청 모두 앱 시크릿 서명을 확인합니다.
+- 아직 안 되는 것: 인박스의 Threads 답글과 답장, Threads 경쟁사 분석(Threads에는 공개 읽기 API가 없어 경쟁사는 데모 데이터로 둡니다).
+
 ### 웹에 올리기 (Cloudflare Tunnel)
 
 올림은 늘 켜져 있는 컴퓨터가 필요합니다. DB와 미디어를 스스로 저장하고 예약 글도 스스로 올리기 때문에, 정적 호스팅이나 서버리스에서는 돌릴 수 없습니다. 어디서나 열려면 이 PC에서 그대로 돌리고 앞에 Cloudflare Tunnel을 두는 것이 가장 간단합니다.
@@ -471,11 +506,11 @@ claude mcp add --transport http ollim http://localhost:4400/mcp --header "Author
 - Google 로그인을 쓰면 리디렉션 URI에 `https://ollim.example.com/api/auth/google/callback`을 더합니다.
 - 체험 서버(포트 4410)는 비밀번호가 공개돼 있으니 절대 연결하지 마세요. 바깥 `PUBLIC_URL`이 있으면 올림이 체험 모드를 켜지 않습니다.
 - 이 PC가 꺼지거나 잠자기에 들어가면 사이트와 예약 게시도 멈춥니다.
-- 한 겹 더 잠그려면 앞에 Cloudflare Access를 둘 수 있습니다. 이때 `/l/*`와 `/media/*`(스마트 링크 페이지), `/privacy`(개인정보처리방침), `/mcp`(자체 API 키를 씀), `/api/bluesky/oauth/client-metadata.json`과 `/api/bluesky/oauth/jwks.json`(Bluesky가 읽어 감)은 열어 둡니다.
+- 한 겹 더 잠그려면 앞에 Cloudflare Access를 둘 수 있습니다. 이때 `/l/*`와 `/media/*`(스마트 링크 페이지), `/privacy`(개인정보처리방침), `/mcp`(자체 API 키를 씀), `/api/bluesky/oauth/client-metadata.json`과 `/api/bluesky/oauth/jwks.json`(Bluesky가 읽어 감), `/api/threads/deauthorize`와 `/api/threads/data-deletion`(Meta가 부름)은 열어 둡니다. Threads는 첨부를 `/media/*`에서 받아 갑니다.
 
 ### 보안
 
-- 비밀번호는 scrypt 해시, Bluesky 로그인 토큰·소셜 계정 앱 비밀번호·AI API 키(Claude, xAI)·Google 클라이언트 보안 비밀번호·SMTP 비밀번호는 AES-256-GCM으로 암호화, API 키·세션·임시 비밀번호는 해시만 저장합니다.
+- 비밀번호는 scrypt 해시, Bluesky·Threads 로그인 토큰·소셜 계정 앱 비밀번호·Threads 앱 시크릿·AI API 키(Claude, xAI)·Google 클라이언트 보안 비밀번호·SMTP 비밀번호는 AES-256-GCM으로 암호화, API 키·세션·임시 비밀번호는 해시만 저장합니다.
 - Windows에서는 암호를 푸는 열쇠 자체를 Windows 계정으로 잠가 둡니다(DPAPI, `data/secret.key.dpapi`). 데이터 폴더를 통째로 가져가도 다른 PC나 다른 Windows 계정에서는 열 수 없습니다. 예전의 평문 `data/secret.key`는 다음에 켤 때 잠그고 지웁니다. 다른 운영체제에서는 `data/secret.key`(권한 600)에 둡니다.
 - 그래서 데이터 폴더 백업은 같은 PC의 같은 Windows 계정에서만 그대로 되살아납니다. 다른 곳에서는 소셜 계정을 다시 연결하고 API 키를 다시 넣어야 합니다. 여러 PC를 오가야 하면 비밀값을 넣기 전에 `OLLIM_SECRET`을 정해 두세요.
 - 상태를 바꾸는 요청은 화면만 붙이는 헤더가 있어야 하고(다른 사이트의 위조 요청 차단), 보안 헤더(CSP)를 겁니다. 로그인은 실패 10번이면 15분 막힙니다.
@@ -495,12 +530,12 @@ server/
   planner.ts      게시물 저장·검사·예약 게시
   sync.ts         계정·경쟁사 연결과 동기화    inbox.ts  인박스
   ai.ts           앱 안의 AI(Claude, Grok)    reports.ts  리포트    linkpage.ts  스마트 링크
-  google.ts       Google 로그인    bluesky-oauth.ts  Bluesky 로그인(OAuth)
-  connectors/     실제 연결(bluesky.ts)
+  google.ts       Google 로그인    bluesky-oauth.ts  Bluesky 로그인(OAuth)    threads-oauth.ts  Threads 로그인(OAuth)
+  connectors/     실제 연결(bluesky.ts, threads.ts)
   simulate.ts     데모 데이터 시뮬레이터    demo.ts  체험 데이터
   db.ts auth.ts secrets.ts media.ts time.ts networks.ts types.ts ...
 src/              React 화면(pages/에 메뉴별 화면)
-tests/            API·MCP(HTTP·stdio)·Google 로그인·Bluesky 로그인·열쇠 보관·AI·계산 테스트(npm test)
+tests/            API·MCP(HTTP·stdio)·Google 로그인·Bluesky 로그인·Threads 로그인·열쇠 보관·AI·계산 테스트(npm test)
 data/             app.db, demo.db, media/, secret.key.dpapi 또는 secret.key (git에 넣지 않음)
 ```
 
@@ -518,6 +553,7 @@ data/             app.db, demo.db, media/, secret.key.dpapi 또는 secret.key (g
 | `OLLIM_SECRET` | 비밀값 암호화 열쇠를 만드는 문구(없으면 Windows는 `data/secret.key.dpapi`, 그 밖에는 `data/secret.key`의 무작위 열쇠) | 없음 |
 | `OLLIM_KEY_STORE` | `file`이면 Windows에서도 새 열쇠를 평문 `data/secret.key`에 둠(권장하지 않음, 이미 잠근 열쇠는 계속 씀) | 없음 |
 | `GOOGLE_CLIENT_ID` · `GOOGLE_CLIENT_SECRET` | Google 로그인 OAuth 클라이언트(화면에서 넣어도 됨) | 없음 |
+| `THREADS_APP_ID` · `THREADS_APP_SECRET` | Threads 로그인용 Meta Threads 앱(화면에서 넣어도 됨) | 없음 |
 | `SMTP_HOST` · `SMTP_PORT` · `SMTP_SECURITY` | 비밀번호 초기화 메일을 보낼 서버(화면에서 넣어도 됨). `SMTP_SECURITY`는 `ssl` 또는 `starttls` | 없음 · 465(`ssl`) 또는 587(`starttls`) · `ssl` |
 | `SMTP_USER` · `SMTP_PASSWORD` · `SMTP_FROM` | 메일 서버 로그인과 보내는 사람 주소 | 없음 · 없음 · `SMTP_USER` |
 | `OLLIM_AI_PROVIDER` | 앱 안의 AI, `claude` 또는 `grok`(정하면 고정, 없으면 화면에서 고름). 관리자에게만 적용 | 없음 |

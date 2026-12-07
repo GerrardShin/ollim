@@ -55,7 +55,7 @@ export const NETWORKS: Record<Network, NetworkInfo> = {
     id: 'threads', label: 'Threads', color: '#101010', maxChars: 500, mediaRequired: 'none', maxMedia: 10,
     metrics: { impressions: true, reach: false, saves: false, videoViews: true },
     kinds: ['text', 'image', 'video', 'carousel'],
-    live: 'planned', liveNote: 'Meta 개발자 앱(Threads API) 등록이 필요합니다.',
+    live: 'planned', liveNote: '관리자가 Meta 개발자 앱(Threads API)을 등록하면 Threads 로그인으로 실제 연결됩니다.',
   },
   x: {
     id: 'x', label: 'X', color: '#101010', maxChars: 280, mediaRequired: 'none', maxMedia: 4,

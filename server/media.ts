@@ -32,6 +32,13 @@ export function mimeOfFile(file: string): string {
   return MIME_OF_EXT[file.split('.').pop() ?? ''] ?? 'application/octet-stream'
 }
 
+/** 첨부 주소의 형식. 올림에 올린 파일(/media/…)은 확장자로, 바깥 주소는 확장자를 보고 모르면 종류의 대표 형식으로 본다. */
+export function mimeOfMedia(url: string, kind: 'image' | 'video'): string {
+  const ext = (url.split(/[?#]/)[0].split('.').pop() ?? '').toLowerCase()
+  const mime = MIME_OF_EXT[ext === 'jpeg' ? 'jpg' : ext]
+  return mime ?? (kind === 'image' ? 'image/jpeg' : 'video/mp4')
+}
+
 /** 파일 앞부분을 보고 실제 형식을 확인한다(확장자·헤더만 믿지 않는다). */
 function sniff(data: Uint8Array): string | null {
   const ascii = (start: number, end: number) => String.fromCharCode(...data.subarray(start, end))
@@ -151,5 +158,5 @@ export async function loadForPublish(ctx: Ctx, item: MediaItem): Promise<Publish
   const data = await readFile(path).catch(() => null)
   if (!data) throw new AppError(404, `첨부 파일을 찾을 수 없습니다: ${item.url}`)
   const file = path.split(/[\\/]/).pop() as string
-  return { kind: item.kind, mime: mimeOfFile(file), data, alt: item.alt }
+  return { kind: item.kind, mime: mimeOfFile(file), data, alt: item.alt, url: `${ctx.baseUrl}/media/${file}` }
 }

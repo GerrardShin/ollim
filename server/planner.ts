@@ -1,10 +1,11 @@
 // 플래너: 게시물 저장·검사·예약 게시. 웹 화면·MCP·스케줄러가 같은 함수를 쓴다.
 
 import { liveConnector, liveRef } from './connectors/index.ts'
+import { threadsMediaProblem } from './connectors/threads.ts'
 import { ConnectorError } from './connectors/types.ts'
 import { AppError, canSeeBrand, excerpt, getAccount, getBrand, isHttpUrl, logActivity, parseJson } from './domain.ts'
 import type { AccountRow, Ctx } from './domain.ts'
-import { canUseMedia, isLocalMediaUrl, loadForPublish, mediaSize } from './media.ts'
+import { canUseMedia, isLocalMediaUrl, loadForPublish, mediaSize, mimeOfMedia } from './media.ts'
 import { NETWORKS, composedText, countChars, isManualNetwork, isNaverBlogPostUrl, splitTitleBody } from './networks.ts'
 import type { Network } from './networks.ts'
 import { demoPublish } from './simulate.ts'
@@ -241,6 +242,21 @@ export async function validatePlanned(ctx: Ctx, brandId: number, raw: PlannedPos
         if (size !== null && size > 1_000_000) rule(`Bluesky는 사진 한 장에 1MB까지 받습니다(${image.name ?? '첨부'}: ${(size / 1_000_000).toFixed(1)}MB).`, id)
       }
     }
+    if (account.mode === 'live' && account.network === 'threads') {
+      // Threads는 파일 대신 공개 주소를 넘긴다. Threads 서버가 받아 갈 수 있는 형식·주소인지 미리 본다.
+      if (input.media.length > 0 && !ctx.baseUrl.startsWith('https://')) {
+        rule('Threads에 사진·동영상을 올리려면 올림이 https 공개 주소(PUBLIC_URL)로 열려 있어야 합니다.', id)
+      }
+      for (const item of input.media) {
+        if (!item.url.startsWith('/media/')) {
+          rule(`Threads에는 올림에 올린 파일만 붙일 수 있습니다. 바깥 주소 대신 파일을 올려 주세요. (${item.name ?? item.url})`, id)
+          continue
+        }
+        const problem = threadsMediaProblem({ kind: item.kind, mime: mimeOfMedia(item.url, item.kind), size: (await mediaSize(ctx, item.url)) ?? undefined })
+        if (problem) rule(`${problem} (${item.name ?? '첨부'})`, id)
+      }
+      if (input.media.length === 1 && input.link) warning('Threads 링크 미리보기 카드는 글만 올릴 때 붙습니다. 링크는 본문 끝에 들어갑니다.', id)
+    }
     if (account.mode === 'demo' && !demoWarned) {
       warning('데모 계정은 실제로 올라가지 않고 결과만 기록됩니다.')
       demoWarned = true
@@ -361,7 +377,8 @@ async function publishTarget(ctx: Ctx, targetId: number) {
   const now = Date.now()
   const claimed = ctx.db.run(
     "UPDATE post_targets SET status = 'publishing', attempts = attempts + 1, next_attempt_at = ? WHERE id = ? AND status = 'pending'",
-    now + 10 * MINUTE, targetId,
+    // Threads 동영상처럼 처리를 기다리는 게시가 있어 넉넉히 잡는다(커넥터는 15분 안에 끝내거나 멈춘다).
+    now + 20 * MINUTE, targetId,
   ).changes
   if (!claimed) return
   const target = ctx.db.get<TargetDbRow>('SELECT t.*, a.network, a.handle FROM post_targets t JOIN accounts a ON a.id = t.account_id WHERE t.id = ?', targetId) as TargetDbRow
@@ -400,7 +417,7 @@ async function publishTarget(ctx: Ctx, targetId: number) {
     )
   } catch (error) {
     const message = error instanceof ConnectorError || error instanceof AppError ? error.message : `게시 중 오류가 났습니다: ${(error as Error).message}`
-    const permanent = (error instanceof ConnectorError && error.auth) || (error instanceof AppError && error.status < 500) || account.status === 'paused'
+    const permanent = (error instanceof ConnectorError && (error.auth || !error.retry)) || (error instanceof AppError && error.status < 500) || account.status === 'paused'
     const attempts = target.attempts
     const retry = !permanent && attempts < MAX_ATTEMPTS
     ctx.db.run(
