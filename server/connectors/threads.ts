@@ -403,7 +403,7 @@ export const threadsProvider: SocialProvider = {
   scope: ['threads_basic', 'threads_content_publish', 'threads_manage_insights'],
   metaCallbacks: true,
   endedMessage: 'Threads 로그인이 끝났습니다(60일 넘게 갱신하지 못했거나 Threads에서 연결을 끊었습니다). 계정 연결 화면에서 다시 연결해 주세요.',
-  authorizeUrl(appId, redirectUri, state) {
+  authorizeUrl({ appId }, redirectUri, state) {
     const url = new URL(endpoints.authorize)
     url.searchParams.set('client_id', appId)
     url.searchParams.set('redirect_uri', redirectUri)

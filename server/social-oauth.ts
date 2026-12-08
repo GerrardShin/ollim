@@ -33,6 +33,8 @@ const MAX_FLOWS_PER_USER = 5
 export interface AppConfig {
   appId: string
   appSecret: string
+  /** 로그인 구성 ID(Facebook Login for Business의 config_id). 구성 칸이 있는 네트워크에서 넣었을 때만 있다 */
+  configId?: string
   source: 'env' | 'settings'
 }
 
@@ -61,7 +63,14 @@ export interface SocialProvider {
   secretPattern: RegExp
   /** 받을 권한(화면 안내에도 쓴다) */
   scope: string[]
-  authorizeUrl(appId: string, redirectUri: string, state: string): string
+  /**
+   * 세 번째 칸(선택): 로그인 구성 ID. Instagram은 이 값을 넣으면 통합 로그인(Facebook Login for Business 구성),
+   * 비우면 Instagram 로그인 방식으로 연결한다.
+   */
+  configField?: { label: string; env: string; pattern: RegExp; hint: string }
+  /** 구성 ID로 연결할 때 구성에 넣어야 하는 권한(화면 안내용) */
+  configScope?: string[]
+  authorizeUrl(app: AppConfig, redirectUri: string, state: string): string
   /** 돌아온 코드를 토큰으로 바꾸고 연결할 계정(들)을 준다. */
   exchange(app: AppConfig, code: string, redirectUri: string): Promise<SocialGrant[]>
   /** 토큰 갱신. 없으면 갱신하지 않고, 끝나면 다시 연결해야 한다. app은 관리자가 앱 설정을 지웠으면 null이다(Threads·Instagram 갱신은 시크릿이 필요 없다). */
@@ -101,7 +110,7 @@ const flows = new Map<string, Flow>()
 
 // ───────────── 앱 설정 ─────────────
 
-const settingKeys = (network: SocialNetwork) => ({ id: `${network}_app_id`, secret: `${network}_app_secret` })
+const settingKeys = (network: SocialNetwork) => ({ id: `${network}_app_id`, secret: `${network}_app_secret`, config: `${network}_config_id` })
 
 function envConfigured(provider: SocialProvider) {
   return !!(process.env[provider.env.id]?.trim() && process.env[provider.env.secret]?.trim())
@@ -109,13 +118,15 @@ function envConfigured(provider: SocialProvider) {
 
 export function appConfig(ctx: Ctx, provider: SocialProvider): AppConfig | null {
   if (envConfigured(provider)) {
-    return { appId: process.env[provider.env.id]!.trim(), appSecret: process.env[provider.env.secret]!.trim(), source: 'env' }
+    const configId = provider.configField ? process.env[provider.configField.env]?.trim() : undefined
+    return { appId: process.env[provider.env.id]!.trim(), appSecret: process.env[provider.env.secret]!.trim(), ...(configId && { configId }), source: 'env' }
   }
   const keys = settingKeys(provider.network)
   const appId = ctx.db.setting(keys.id)
   const stored = ctx.db.setting(keys.secret)
   const appSecret = stored ? ctx.secrets.decryptJson<string>(stored) : null
-  return appId && appSecret ? { appId, appSecret, source: 'settings' } : null
+  const configId = provider.configField ? ctx.db.setting(keys.config) : null
+  return appId && appSecret ? { appId, appSecret, ...(configId && { configId }), source: 'settings' } : null
 }
 
 export const socialRedirectUri = (ctx: Ctx, network: SocialNetwork) => `${ctx.baseUrl}/api/${network}/oauth/callback`
@@ -134,15 +145,19 @@ export function socialStatus(ctx: Ctx, provider: SocialProvider): SocialAppStatu
     configured: !!found,
     source: found?.source ?? null,
     app_id: found?.appId ?? null,
+    config_id: found?.configId ?? null,
+    config_field: provider.configField ? { label: provider.configField.label, hint: provider.configField.hint } : null,
     redirect_uri: socialRedirectUri(ctx, provider.network),
     deauthorize_url: provider.metaCallbacks ? `${ctx.baseUrl}/api/${provider.network}/deauthorize` : null,
     data_deletion_url: provider.metaCallbacks ? `${ctx.baseUrl}/api/${provider.network}/data-deletion` : null,
-    scope: provider.scope,
+    scope: found?.configId && provider.configScope ? provider.configScope : provider.scope,
     reason,
   }
 }
 
-export function saveSocialConfig(ctx: Ctx, provider: SocialProvider, input: { app_id: string; app_secret: string }, actor: string): SocialAppStatus {
+export function saveSocialConfig(
+  ctx: Ctx, provider: SocialProvider, input: { app_id: string; app_secret: string; config_id?: string }, actor: string,
+): SocialAppStatus {
   if (envConfigured(provider)) {
     throw new AppError(409, `환경 변수(${provider.env.id}·${provider.env.secret})로 설정돼 있어 화면에서는 바꿀 수 없습니다.`)
   }
@@ -150,10 +165,15 @@ export function saveSocialConfig(ctx: Ctx, provider: SocialProvider, input: { ap
   const appSecret = input.app_secret.trim()
   if (!provider.idPattern.test(appId)) throw new AppError(400, `${provider.idLabel}를 확인해 주세요. 개발자 앱 화면의 값을 앞뒤 공백 없이 그대로 붙여 넣어 주세요.`)
   if (!provider.secretPattern.test(appSecret)) throw new AppError(400, `${provider.secretLabel}을 확인해 주세요. 개발자 앱 화면의 값을 앞뒤 공백 없이 그대로 붙여 넣어 주세요.`)
+  const configId = (input.config_id ?? '').trim()
+  if (configId && (!provider.configField || !provider.configField.pattern.test(configId))) {
+    throw new AppError(400, `${provider.configField?.label ?? '구성 ID'}를 확인해 주세요. 숫자로 된 값입니다.`)
+  }
   const keys = settingKeys(provider.network)
   ctx.db.tx(() => {
     ctx.db.setSetting(keys.id, appId)
     ctx.db.setSetting(keys.secret, ctx.secrets.encryptJson(appSecret))
+    ctx.db.setSetting(keys.config, configId || null)
   })
   logActivity(ctx, actor, `${provider.label} 앱 설정 저장`, appId)
   return socialStatus(ctx, provider)
@@ -167,6 +187,7 @@ export function removeSocialConfig(ctx: Ctx, provider: SocialProvider, actor: st
   ctx.db.tx(() => {
     ctx.db.setSetting(keys.id, null)
     ctx.db.setSetting(keys.secret, null)
+    ctx.db.setSetting(keys.config, null)
   })
   logActivity(ctx, actor, `${provider.label} 앱 설정 삭제`)
   return socialStatus(ctx, provider)
@@ -196,7 +217,7 @@ export function startSocialOAuth(ctx: Ctx, provider: SocialProvider, userId: num
   pruneFlows(userId)
   const state = randomBytes(24).toString('base64url')
   flows.set(state, { network: provider.network, user: userId, brand: input.brand_id, account: input.account_id ?? null, expires: Date.now() + FLOW_TTL })
-  return provider.authorizeUrl(config.appId, socialRedirectUri(ctx, provider.network), state)
+  return provider.authorizeUrl(config, socialRedirectUri(ctx, provider.network), state)
 }
 
 /**

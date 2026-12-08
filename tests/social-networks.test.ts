@@ -81,7 +81,18 @@ before(async () => {
     if (call.path === '/refresh_access_token') {
       return p.grant_type === 'ig_refresh_token' ? send(200, { access_token: 'ig-refreshed', token_type: 'bearer', expires_in: 5_184_000 }) : send(400, tokenError)
     }
-    if (!['ig-long', 'ig-refreshed'].includes(p.access_token)) return send(400, tokenError)
+    // 통합 로그인(graph.facebook.com 흉내): 코드 교환은 GET /v27.0/oauth/access_token
+    if (call.path === '/v27.0/oauth/access_token') {
+      return p.code === 'igu-code' && p.client_secret === SECRET && p.redirect_uri === `${ORIGIN}/api/instagram/oauth/callback`
+        ? send(200, { access_token: 'igu-token', token_type: 'bearer' })
+        : send(400, tokenError)
+    }
+    if (p.access_token === 'igu-token') {
+      if (call.path === '/v27.0/me') return send(200, { id: 'system-user-1', client_business_id: 'biz-9' })
+      if (call.path === '/v27.0/me/assigned_instagram_accounts') return send(200, { data: [{ id: '17841400000000002', username: 'ollim_unified' }] })
+      if (call.path === '/v27.0/17841400000000002') return send(200, { id: '17841400000000002', username: 'ollim_unified', name: '통합 로그인 계정', followers_count: 77 })
+    }
+    if (!['ig-long', 'ig-refreshed', 'igu-token'].includes(p.access_token)) return send(400, tokenError)
     const [, version, id, edge] = call.path.split('/')
     assert.equal(version, 'v27.0')
     if (id === 'me') {
@@ -109,7 +120,7 @@ before(async () => {
     if (id.startsWith('igm-')) return send(200, { permalink: `https://www.instagram.com/p/${id}/` })
     return send(404, { error: { message: `no route ${call.path}`, code: 100 } })
   })
-  setInstagramTestEndpoints({ authorize: `${ig.base}/oauth/authorize`, oauth: ig.base, graph: ig.base, pollMs: 5, videoPollMs: 5, waitMs: 2000, videoWaitMs: 2000 })
+  setInstagramTestEndpoints({ authorize: `${ig.base}/oauth/authorize`, oauth: ig.base, graph: ig.base, facebookAuthorize: `${ig.base}/dialog/oauth`, facebookGraph: ig.base, pollMs: 5, videoPollMs: 5, waitMs: 2000, videoWaitMs: 2000 })
 
   fb = await fakeServer((call, send) => {
     const p = call.params
@@ -281,6 +292,46 @@ test('Instagram: 전문 계정을 연결하고 지표를 받고, 사진·캐러�
     e.ctx.db.run('UPDATE accounts SET credentials = ?, auth_expires_at = ? WHERE id = ?',
       e.ctx.secrets.encryptJson({ ...credentials, issued_at: String(Date.now() - 40 * DAY) }), Date.now() + 20 * DAY, account.id)
     assert.equal(await socialAccessToken(e.ctx, instagramProvider, account.id), 'ig-refreshed')
+  } finally {
+    e.close()
+  }
+})
+
+test('Instagram 통합 로그인: 구성 ID를 넣으면 Facebook 로그인 구성으로 연결하고 graph.facebook.com으로 올린다', async () => {
+  const e = await env()
+  try {
+    const bad = await e.call('PUT', '/api/instagram', { app_id: '1234567890123', app_secret: SECRET, config_id: 'abc' })
+    assert.equal(bad.status, 400)
+    const saved = await e.call<SocialAppStatus>('PUT', '/api/instagram', { app_id: '1234567890123', app_secret: SECRET, config_id: '998877665544' })
+    assert.equal(saved.status, 200, JSON.stringify(saved.data))
+    assert.equal(saved.data.config_id, '998877665544')
+    assert.deepEqual(saved.data.scope, ['instagram_basic', 'instagram_content_publish', 'instagram_manage_insights'])
+    const started = await e.call<{ url: string }>('POST', '/api/instagram/oauth/start', { brand_id: e.brand.id })
+    const url = new URL(started.data.url)
+    assert.equal(url.pathname, '/dialog/oauth')
+    assert.equal(url.searchParams.get('config_id'), '998877665544')
+    assert.equal(url.searchParams.get('client_id'), '1234567890123')
+    assert.equal(url.searchParams.get('scope'), null)
+    const back = await e.call('GET', `/api/instagram/oauth/callback?code=igu-code&state=${encodeURIComponent(url.searchParams.get('state')!)}`)
+    assert.equal(back.headers.get('location'), `${ORIGIN}/connections?instagram=connected`)
+    await settled(e, 'instagram')
+    const [account] = accountsOf(e, 'instagram')
+    assert.equal(account.handle, 'ollim_unified')
+    assert.equal(account.external_id, '17841400000000002')
+    assert.equal(account.auth_expires_at, null)
+    assert.equal(account.followers, 77, `${account.status} ${account.status_message} ${account.last_synced_at}`)
+    const credentials = e.ctx.secrets.decryptJson<Record<string, string>>(account.credentials)!
+    assert.equal(credentials.api, 'facebook')
+    assert.equal(credentials.business_id, 'biz-9')
+    // 만료 없는 토큰은 갱신하지 않는다.
+    assert.equal(await socialAccessToken(e.ctx, instagramProvider, account.id), 'igu-token')
+
+    ig.calls.length = 0
+    const ref = liveRef(e.ctx, getAccount(e.ctx, account.id))
+    await instagram.publish(ref, { text: '통합 로그인 사진', media: [file('u.jpg', 'image/jpeg')], link: '' })
+    const create = ig.calls.find((c) => c.method === 'POST' && c.path === '/v27.0/17841400000000002/media')!
+    assert.equal(create.params.access_token, 'igu-token')
+    assert.ok(ig.calls.some((c) => c.path === '/v27.0/17841400000000002/media_publish'))
   } finally {
     e.close()
   }

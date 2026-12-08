@@ -82,7 +82,7 @@ const Schemas = {
   accountPatch: z.object({ status: z.enum(['ok', 'paused']) }),
   blueskyOAuth: z.object({ brand_id: ID, handle: z.string().max(120).optional(), account_id: ID.optional() }),
   socialOAuth: z.object({ brand_id: ID, account_id: ID.optional() }),
-  socialApp: z.object({ app_id: z.string().max(100), app_secret: z.string().max(200) }),
+  socialApp: z.object({ app_id: z.string().max(100), app_secret: z.string().max(200), config_id: z.string().max(100).optional() }),
   planned: z.object({
     text: z.string().max(70_000),
     media: z.array(z.object({ url: z.string().max(2000), kind: z.enum(['image', 'video']), alt: z.string().max(1000).default(''), name: z.string().max(200).optional() })).max(10),

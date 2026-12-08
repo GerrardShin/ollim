@@ -167,6 +167,10 @@ export interface SocialAppStatus {
   configured: boolean
   source: 'env' | 'settings' | null
   app_id: string | null
+  /** 로그인 구성 ID(넣었을 때만). Instagram은 이 값이 있으면 통합 로그인으로 연결한다 */
+  config_id: string | null
+  /** 구성 ID 칸이 있는 네트워크면 칸 이름과 도움말 */
+  config_field: { label: string; hint: string } | null
   /** 개발자 앱에 넣을 주소들(관리자에게만 보인다). 알림 주소는 Meta 네트워크만 있다 */
   redirect_uri: string
   deauthorize_url: string | null

@@ -8,7 +8,7 @@
 
 import { composedText } from '../networks.ts'
 import type { PostKind } from '../networks.ts'
-import type { SocialProvider } from '../social-oauth.ts'
+import type { AppConfig, SocialGrant, SocialProvider } from '../social-oauth.ts'
 import { DAY, MetaApiError, explainMeta, finalStep, graphRequest, idOf, mapLimit, parseMetaTime, sleep } from './meta.ts'
 import type { GraphOptions } from './meta.ts'
 import { ConnectorError } from './types.ts'
@@ -19,6 +19,9 @@ export const INSTAGRAM_VERSION = 'v27.0'
 
 interface Endpoints {
   authorize: string
+  /** 통합 로그인(Facebook Login for Business 구성)의 인가 화면과 API */
+  facebookAuthorize: string
+  facebookGraph: string
   /** 코드 → 짧은 토큰 */
   oauth: string
   graph: string
@@ -31,6 +34,8 @@ interface Endpoints {
 
 const DEFAULT_ENDPOINTS: Endpoints = {
   authorize: 'https://www.instagram.com/oauth/authorize',
+  facebookAuthorize: 'https://www.facebook.com/dialog/oauth',
+  facebookGraph: 'https://graph.facebook.com',
   oauth: 'https://api.instagram.com',
   graph: 'https://graph.instagram.com',
   pollMs: 3_000,
@@ -47,7 +52,19 @@ export function setInstagramTestEndpoints(next: Partial<Endpoints> | null) {
   endpoints = next ? { ...DEFAULT_ENDPOINTS, ...next } : DEFAULT_ENDPOINTS
 }
 
-const graph = <T>(path: string, options?: GraphOptions) => graphRequest<T>(LABEL, endpoints.graph, path.startsWith('/v') || path.startsWith('/access_token') || path.startsWith('/refresh_access_token') ? path : `/${INSTAGRAM_VERSION}${path}`, options)
+/**
+ * Graph API를 부른다. base를 주지 않으면 Instagram 로그인 방식(graph.instagram.com)이다.
+ * 통합 로그인으로 연결한 계정은 graph.facebook.com을 쓴다(baseOf). 토큰 교환 경로에는 버전을 붙이지 않는다.
+ */
+const graph = <T>(path: string, options?: GraphOptions, base = endpoints.graph) =>
+  graphRequest<T>(LABEL, base, path.startsWith('/v') || path.startsWith('/access_token') || path.startsWith('/refresh_access_token') ? path : `/${INSTAGRAM_VERSION}${path}`, options)
+
+/** 통합 로그인(Facebook Login for Business 구성)으로 연결한 계정인지 */
+const isUnified = (account: LiveAccountRef) => account.credentials.api === 'facebook'
+/** 계정을 어느 방식으로 연결했는지: 통합 로그인이면 graph.facebook.com */
+const baseOf = (account: LiveAccountRef) => (isUnified(account) ? endpoints.facebookGraph : endpoints.graph)
+
+const PROFILE_FIELDS = 'username,name,profile_picture_url,followers_count,follows_count,media_count'
 const explain = (error: unknown) => explainMeta(LABEL, error)
 
 async function tokenOf(account: LiveAccountRef): Promise<string> {
@@ -84,6 +101,21 @@ export async function instagramProfile(token: string): Promise<ProfileSnapshot &
   }
 }
 
+/** 통합 로그인 계정의 프로필(토큰 주인이 사람이 아니라 시스템 사용자라 /me 대신 계정 ID로 읽는다) */
+async function unifiedProfile(token: string, igId: string): Promise<ProfileSnapshot> {
+  const ig = await graph<InstagramMe & { id: string }>(`/${igId}`, { token, params: { fields: `id,${PROFILE_FIELDS}` } }, endpoints.facebookGraph)
+  if (!ig.id || !ig.username) throw new ConnectorError('Instagram 프로필을 읽지 못했습니다.')
+  return {
+    externalId: String(ig.id),
+    handle: ig.username,
+    displayName: ig.name ?? '',
+    avatarUrl: ig.profile_picture_url ?? '',
+    followers: ig.followers_count ?? 0,
+    following: ig.follows_count ?? 0,
+    postsCount: ig.media_count ?? 0,
+  }
+}
+
 interface InstagramMedia {
   id: string
   caption?: string
@@ -117,13 +149,13 @@ function kindOf(media: InstagramMedia): PostKind {
   return 'image'
 }
 
-async function postSnapshot(token: string, media: InstagramMedia): Promise<PostSnapshot> {
+async function postSnapshot(token: string, media: InstagramMedia, base: string): Promise<PostSnapshot> {
   const kind = kindOf(media)
   let rows: InsightRow[] = []
   // 캐러셀은 지표를 주지 않는다.
   if (kind !== 'carousel') {
     try {
-      rows = (await graph<{ data: InsightRow[] }>(`/${media.id}/insights`, { token, params: { metric: 'views,reach,saved,shares' } })).data ?? []
+      rows = (await graph<{ data: InsightRow[] }>(`/${media.id}/insights`, { token, params: { metric: 'views,reach,saved,shares' } }, base)).data ?? []
     } catch {
       // 지표를 못 받은 글도 목록에는 남긴다(권한이 없거나 아주 오래된 글).
     }
@@ -155,11 +187,11 @@ const CONTAINER_ERRORS: Record<string, string> = {
   EXPIRED: 'Instagram 게시 준비가 만료됐습니다. 다시 시도합니다.',
 }
 
-async function waitReady(token: string, containerId: string, video: boolean, overall: number): Promise<void> {
+async function waitReady(token: string, containerId: string, video: boolean, overall: number, base: string): Promise<void> {
   const deadline = Math.min(overall, Date.now() + (video ? endpoints.videoWaitMs : endpoints.waitMs))
   for (let first = true; ; first = false) {
     if (!first) await sleep(video ? endpoints.videoPollMs : endpoints.pollMs)
-    const { status_code } = await graph<{ status_code?: string }>(`/${containerId}`, { token, params: { fields: 'status_code' } })
+    const { status_code } = await graph<{ status_code?: string }>(`/${containerId}`, { token, params: { fields: 'status_code' } }, base)
     if (status_code === 'FINISHED' || status_code === 'PUBLISHED' || status_code === undefined) return
     if (status_code === 'ERROR' || status_code === 'EXPIRED') throw new ConnectorError(CONTAINER_ERRORS[status_code])
     if (Date.now() > deadline) throw new ConnectorError('Instagram이 첨부 처리를 제때 끝내지 못했습니다. 잠시 뒤에 다시 시도합니다.')
@@ -185,12 +217,15 @@ export const instagram: LiveConnector = {
   async fetchAccount(account) {
     try {
       const token = await tokenOf(account)
-      const { appScopedId: _ignored, ...profile } = await instagramProfile(token)
+      const base = baseOf(account)
+      const profile = isUnified(account)
+        ? await unifiedProfile(token, account.externalId)
+        : (({ appScopedId: _ignored, ...rest }) => rest)(await instagramProfile(token))
       const list = await graph<{ data: InstagramMedia[] }>(`/${profile.externalId}/media`, {
         token,
         params: { fields: 'id,caption,media_type,media_product_type,media_url,thumbnail_url,permalink,timestamp,like_count,comments_count', limit: 25 },
-      })
-      const posts = await mapLimit((list.data ?? []).filter((m) => m.id), 4, (media) => postSnapshot(token, media))
+      }, base)
+      const posts = await mapLimit((list.data ?? []).filter((m) => m.id), 4, (media) => postSnapshot(token, media, base))
       return { profile, posts, inbox: [] }
     } catch (error) {
       throw explain(error)
@@ -207,9 +242,10 @@ export const instagram: LiveConnector = {
     try {
       const token = await tokenOf(account)
       const userId = account.externalId
+      const base = baseOf(account)
       const caption = composedText(input.text, input.link)
       const overall = Date.now() + endpoints.totalWaitMs
-      const create = (params: Record<string, string | boolean | undefined>) => graph<{ id: string }>(`/${userId}/media`, { method: 'POST', token, params }).then((r) => idOf(LABEL, r))
+      const create = (params: Record<string, string | boolean | undefined>) => graph<{ id: string }>(`/${userId}/media`, { method: 'POST', token, params }, base).then((r) => idOf(LABEL, r))
       const alt = (media: PublishMedia): { alt_text?: string } => (media.kind === 'image' && media.alt ? { alt_text: media.alt.slice(0, 1000) } : {})
       let creationId: string
       let video = false
@@ -225,17 +261,17 @@ export const instagram: LiveConnector = {
           const id = await create(media.kind === 'video'
             ? { media_type: 'VIDEO', video_url: media.url as string, is_carousel_item: true }
             : { image_url: media.url as string, is_carousel_item: true, ...alt(media) })
-          await waitReady(token, id, media.kind === 'video', overall)
+          await waitReady(token, id, media.kind === 'video', overall, base)
           children.push(id)
         }
         creationId = await create({ media_type: 'CAROUSEL', children: children.join(','), caption })
       }
-      await waitReady(token, creationId, video, overall)
+      await waitReady(token, creationId, video, overall, base)
       const publishedId = await finalStep(LABEL, explain, async () =>
-        idOf(LABEL, await graph<{ id: string }>(`/${userId}/media_publish`, { method: 'POST', token, params: { creation_id: creationId } })),
+        idOf(LABEL, await graph<{ id: string }>(`/${userId}/media_publish`, { method: 'POST', token, params: { creation_id: creationId } }, base)),
       )
       // 올라간 뒤에는 주소를 못 받아도 실패로 치지 않는다(다시 시도하면 같은 글이 두 번 올라간다).
-      const permalink = await graph<{ permalink?: string }>(`/${publishedId}`, { token, params: { fields: 'permalink' } })
+      const permalink = await graph<{ permalink?: string }>(`/${publishedId}`, { token, params: { fields: 'permalink' } }, base)
         .then((r) => r.permalink ?? '')
         .catch(() => '')
       return { externalId: publishedId, url: permalink || `https://www.instagram.com/${encodeURIComponent(account.handle)}/` }
@@ -254,6 +290,31 @@ export const instagram: LiveConnector = {
 const expiryOf = (expiresIn: unknown) => Date.now() + (Number(expiresIn) > 0 ? Number(expiresIn) * 1000 : 60 * DAY)
 
 /**
+ * 통합 로그인: 코드 → 비즈니스 통합 시스템 사용자 토큰(만료 없음). 구성에서 고른 Instagram 계정마다 올림 계정을 하나씩 만든다.
+ * 토큰 주인은 시스템 사용자라 /me/assigned_instagram_accounts로 계정을 찾는다.
+ */
+async function exchangeUnified(app: AppConfig, code: string, redirectUri: string): Promise<SocialGrant[]> {
+  const fb = <T>(path: string, options?: GraphOptions) => graph<T>(path, options, endpoints.facebookGraph)
+  const { access_token: token } = await fb<{ access_token: string }>('/oauth/access_token', {
+    params: { client_id: app.appId, client_secret: app.appSecret, redirect_uri: redirectUri, code },
+  })
+  if (!token) throw new ConnectorError('Instagram(통합 로그인)이 토큰을 돌려주지 않았습니다.')
+  const business = await fb<{ client_business_id?: string }>('/me', { token, params: { fields: 'client_business_id' } }).catch(() => ({}) as { client_business_id?: string })
+  const assigned = await fb<{ data: { id: string }[] }>('/me/assigned_instagram_accounts', { token, params: { fields: 'id,username', limit: 100 } })
+  const grants: SocialGrant[] = []
+  for (const { id } of assigned.data ?? []) {
+    const profile = await unifiedProfile(token, String(id))
+    grants.push({
+      ...profile,
+      token,
+      expiresAt: null,
+      extra: { api: 'facebook', ...(business.client_business_id && { business_id: String(business.client_business_id) }) },
+    })
+  }
+  return grants
+}
+
+/**
  * Instagram 로그인. 권한: instagram_business_basic(프로필·내 게시물), instagram_business_content_publish(게시),
  * instagram_business_manage_insights(지표).
  */
@@ -268,7 +329,24 @@ export const instagramProvider: SocialProvider = {
   scope: ['instagram_business_basic', 'instagram_business_content_publish', 'instagram_business_manage_insights'],
   metaCallbacks: true,
   endedMessage: 'Instagram 로그인이 끝났습니다(60일 넘게 갱신하지 못했거나 Instagram에서 연결을 끊었습니다). 계정 연결 화면에서 다시 연결해 주세요.',
-  authorizeUrl(appId, redirectUri, state) {
+  configScope: ['instagram_basic', 'instagram_content_publish', 'instagram_manage_insights'],
+  configField: {
+    label: '로그인 구성 ID',
+    env: 'INSTAGRAM_CONFIG_ID',
+    pattern: /^\d{5,25}$/,
+    hint: "통합 로그인(API setup with Unified login)에서 만든 구성의 ID입니다. 넣으면 Meta 앱 ID·앱 시크릿 코드와 함께 통합 로그인으로 연결합니다. 비우면 Instagram 로그인 방식(Instagram 앱 ID·시크릿)입니다.",
+  },
+  authorizeUrl({ appId, configId }, redirectUri, state) {
+    if (configId) {
+      // 통합 로그인: 권한은 구성에 정해 두므로 scope를 보내지 않는다.
+      const url = new URL(endpoints.facebookAuthorize)
+      url.searchParams.set('client_id', appId)
+      url.searchParams.set('config_id', configId)
+      url.searchParams.set('redirect_uri', redirectUri)
+      url.searchParams.set('response_type', 'code')
+      url.searchParams.set('state', state)
+      return url.href
+    }
     const url = new URL(endpoints.authorize)
     url.searchParams.set('client_id', appId)
     url.searchParams.set('redirect_uri', redirectUri)
@@ -278,6 +356,7 @@ export const instagramProvider: SocialProvider = {
     return url.href
   },
   async exchange(app, code, redirectUri) {
+    if (app.configId) return exchangeUnified(app, code, redirectUri)
     const raw = await graphRequest<{ data?: { access_token: string }[]; access_token?: string }>(LABEL, endpoints.oauth, '/oauth/access_token', {
       method: 'POST',
       params: { client_id: app.appId, client_secret: app.appSecret, grant_type: 'authorization_code', redirect_uri: redirectUri, code },

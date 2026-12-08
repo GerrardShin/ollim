@@ -284,7 +284,7 @@ export const linkedinProvider: SocialProvider = {
   scope: ['openid', 'profile', 'w_member_social'],
   metaCallbacks: false,
   endedMessage: 'LinkedIn 로그인이 끝났습니다(LinkedIn은 60일만 유지합니다). 계정 연결 화면에서 다시 연결해 주세요.',
-  authorizeUrl(appId, redirectUri, state) {
+  authorizeUrl({ appId }, redirectUri, state) {
     const url = new URL(endpoints.authorize)
     url.searchParams.set('response_type', 'code')
     url.searchParams.set('client_id', appId)

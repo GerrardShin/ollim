@@ -45,15 +45,15 @@ const GUIDES: Record<SocialNetwork, Guide> = {
   },
   instagram: {
     permissions: '프로필 읽기·글 올리기·지표 읽기',
-    caution: 'Instagram 비즈니스·크리에이터(전문) 계정만 연결됩니다. 앱 심사 전에는 앱에 테스터로 추가된 계정만 됩니다. 게시물에는 사진(JPG)이나 동영상(릴스)이 꼭 있어야 합니다.',
-    note: 'Instagram 로그인으로 전문 계정을 연결합니다. 사진·릴스·캐러셀 게시와 지표를 지원합니다.',
+    caution: 'Instagram 비즈니스·크리에이터(프로페셔널) 계정만 연결됩니다. 앱 심사 전에는 앱 역할이 있거나 테스터로 추가된 계정만 됩니다. 게시물에는 사진(JPG)이나 동영상(릴스)이 꼭 있어야 합니다.',
+    note: 'Meta 통합 로그인(또는 Instagram 로그인)으로 프로페셔널 계정을 연결합니다. 사진·릴스·캐러셀 게시와 지표를 지원합니다.',
     autoRenew: true,
     idPlaceholder: '1234567890123456',
     steps: [
       'Instagram 앱에서 설정 › 계정 유형 및 도구 › 프로페셔널 계정으로 전환합니다(비즈니스 또는 크리에이터, 무료). 계정은 공개여야 합니다.',
-      <><a href="https://developers.facebook.com/apps/creation/" target="_blank" rel="noreferrer">Meta 개발자 앱 만들기 <ExternalLink size={12} /></a>에서 비즈니스 유형 앱을 만들고 'Instagram' 제품의 'Instagram 로그인을 사용한 API 설정'을 엽니다.</>,
-      "'Instagram 비즈니스 로그인 설정'에 위 주소 세 개(리디렉션 URL, 연결 해제 콜백, 데이터 삭제 요청)를 넣고, 같은 화면의 Instagram 앱 ID와 Instagram 앱 시크릿을 아래에 붙여 넣습니다.",
-      "앱 역할 › 역할에서 연결할 Instagram 계정을 'Instagram 테스터'로 추가하고, Instagram 설정 › 앱 및 웹사이트에서 초대를 수락합니다.",
+      <><a href="https://developers.facebook.com/apps/creation/" target="_blank" rel="noreferrer">Meta 개발자 앱</a>의 이용 사례 › Instagram API › 맞춤 설정 › 'API setup with Unified login'에서 구성을 만듭니다. 자산은 Instagram 계정, 권한에는 instagram_basic·instagram_content_publish·instagram_manage_insights를 넣고, 만들어진 구성 ID를 적어 둡니다(앱이 비즈니스 포트폴리오에 연결돼 있어야 이 메뉴가 보입니다).</>,
+      "비즈니스용 Facebook 로그인 › 설정의 '유효한 OAuth 리디렉션 URI'에 위 리디렉션 URI를 넣고(붙여 넣은 뒤 Enter로 확정), 앱 설정의 연결 해제 콜백·데이터 삭제 요청 URL에 나머지 두 주소를 넣습니다.",
+      "앱 설정 › 기본 설정의 앱 ID·앱 시크릿 코드와 위 구성 ID를 아래에 넣습니다. (예전 'Instagram 로그인' 화면이 있는 앱이면 Instagram 앱 ID·시크릿을 넣고 구성 ID는 비워 둡니다.)",
     ],
   },
   facebook: {
@@ -257,15 +257,21 @@ function SocialAppCard({ network }: { network: SocialNetwork }) {
               <>
                 <dt>앱 ID</dt>
                 <dd className="mono ellipsis">{status.app_id}</dd>
+                {status.config_field && (
+                  <>
+                    <dt>{status.config_field.label}</dt>
+                    <dd className="small">{status.config_id ? <span className="mono">{status.config_id}</span> : '없음'}</dd>
+                  </>
+                )}
                 <dt>설정 위치</dt>
                 <dd className="small">{status.source === 'env' ? '환경 변수' : '이 화면(시크릿은 암호화해 저장)'}</dd>
               </>
             )}
-            <dt>받는 권한</dt>
+            <dt>{status.config_id ? '받는 권한(구성에서 정함)' : '받는 권한'}</dt>
             <dd className="mono small">{status.scope.join(', ')}</dd>
           </dl>
           <SocialUrls status={status} />
-          {!status.configured && <SocialConfigForm network={network} />}
+          {!status.configured && <SocialConfigForm network={network} configField={status.config_field} />}
           {status.configured && status.source === 'settings' && (
             <button type="button" className="btn btn-sm btn-danger" onClick={remove} disabled={action.isPending}>
               설정 지우기
@@ -301,12 +307,13 @@ function SocialUrls({ status }: { status: SocialAppStatus }) {
   )
 }
 
-function SocialConfigForm({ network }: { network: SocialNetwork }) {
+function SocialConfigForm({ network, configField }: { network: SocialNetwork; configField: SocialAppStatus['config_field'] }) {
   const client = useQueryClient()
   const guide = GUIDES[network]
   const label = NETWORKS[network].label
   const [appId, setAppId] = useState('')
   const [secret, setSecret] = useState('')
+  const [configId, setConfigId] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
@@ -316,7 +323,7 @@ function SocialConfigForm({ network }: { network: SocialNetwork }) {
     setBusy(true)
     setError('')
     try {
-      await request('PUT', `/${network}`, { app_id: appId.trim(), app_secret: secret.trim() })
+      await request('PUT', `/${network}`, { app_id: appId.trim(), app_secret: secret.trim(), ...(configId.trim() && { config_id: configId.trim() }) })
       setSecret('')
       toast(`${label} 앱 설정을 저장했습니다.`)
       await client.invalidateQueries()
@@ -356,6 +363,19 @@ function SocialConfigForm({ network }: { network: SocialNetwork }) {
           onChange={(event) => setSecret(event.target.value)}
         />
       </Field>
+      {configField && (
+        <Field label={`${configField.label} (선택)`} htmlFor={`${network}-config-id`} hint={configField.hint}>
+          <input
+            id={`${network}-config-id`}
+            className="input mono"
+            autoComplete="off"
+            spellCheck={false}
+            inputMode="numeric"
+            value={configId}
+            onChange={(event) => setConfigId(event.target.value)}
+          />
+        </Field>
+      )}
       {error && <p className="field-error" role="alert">{error}</p>}
       <button className="btn btn-primary" disabled={busy}>
         {busy ? '저장 중…' : `${label} 앱 설정 저장`}

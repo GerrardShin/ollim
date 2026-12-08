@@ -204,7 +204,7 @@ export const facebookProvider: SocialProvider = {
   scope: ['pages_show_list', 'pages_read_engagement', 'pages_manage_posts'],
   metaCallbacks: true,
   endedMessage: 'Facebook 페이지 연결이 끝났습니다(Facebook 비밀번호를 바꿨거나, 페이지 권한을 거뒀거나, 올림 연결을 끊었습니다). 계정 연결 화면에서 다시 연결해 주세요.',
-  authorizeUrl(appId, redirectUri, state) {
+  authorizeUrl({ appId }, redirectUri, state) {
     const url = new URL(endpoints.authorize)
     url.searchParams.set('client_id', appId)
     url.searchParams.set('redirect_uri', redirectUri)
