@@ -148,11 +148,13 @@ export function SocialAuthLine({ account }: { account: AccountSummary }) {
   if (!isSocialNetwork(account.network) || account.mode !== 'live') return null
   const label = NETWORKS[account.network].label
   const guide = GUIDES[account.network]
-  // 끝나지 않는 토큰(Facebook 페이지)
+  // 끝나지 않는 토큰(Facebook 페이지, Instagram 통합 로그인). Instagram 로그인 방식 토큰은 60일 기한이 있어,
+  // 기한이 없는 Instagram 계정은 Meta 통합 로그인(비즈니스용 Facebook 로그인 구성)으로 연결한 것이다.
   if (account.auth_expires_at === null && account.status !== 'error') {
+    const how = account.network === 'instagram' ? 'Meta 통합 로그인(비즈니스용 Facebook 로그인)' : `${label} 로그인`
     return (
       <p className="tiny cn-auth muted">
-        <ShieldCheck size={13} /> {label} 로그인으로 연결됨
+        <ShieldCheck size={13} /> {how}으로 연결됨 · 만료 없음
       </p>
     )
   }
