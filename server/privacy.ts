@@ -36,7 +36,8 @@ export function privacyHtml(operator: { name: string; email: string }): string {
     ['4. 다른 곳으로 보내는 경우와 국외 이전', `
       <p>운영자는 이용자의 개인정보를 다른 사람에게 팔거나 넘기지 않습니다. 다만 이용자가 직접 요청한 기능을 쓰면, 그 기능에 필요한 정보가 아래 회사로 전송됩니다. 그 기능을 쓰지 않으면 전송되지 않습니다.</p>
       <ul>
-        <li><b>이용자가 연결한 소셜 네트워크</b>(예: Bluesky, Meta Platforms, Inc.(미국)의 Threads·Instagram·Facebook, LinkedIn Corporation(미국)의 LinkedIn): 연결한 계정으로 글·사진·영상과 답장을 올리고 지표·댓글을 가져올 때. 각 네트워크의 정책을 따릅니다.</li>
+        <li><b>이용자가 연결한 소셜 네트워크</b>(예: Bluesky, Meta Platforms, Inc.(미국)의 Threads·Instagram·Facebook, LinkedIn Corporation(미국)의 LinkedIn, Google LLC(미국)의 YouTube, TikTok Pte. Ltd.(싱가포르)의 TikTok, Pinterest, Inc.(미국)의 Pinterest): 연결한 계정으로 글·사진·영상과 답장을 올리고 지표·댓글을 가져올 때. 각 네트워크의 정책을 따릅니다.</li>
+        <li><b>YouTube</b>: YouTube 채널을 연결하면 올림은 YouTube API 서비스를 사용합니다. 이용자는 <a href="https://www.youtube.com/t/terms">YouTube 서비스 약관</a>에 따르며, Google이 다루는 정보는 <a href="https://policies.google.com/privacy">Google 개인정보처리방침</a>을 따릅니다. 올림의 접근 권한은 올림의 계정 연결 화면에서 연결을 해제하거나 <a href="https://myaccount.google.com/permissions">Google 계정의 보안 설정(서드 파티 연결)</a>에서 언제든 거둘 수 있습니다. 올림에서 연결을 해제하면 Google에 토큰 취소를 바로 요청하고, 받아 온 채널·영상 정보는 함께 지웁니다.</li>
         <li><b>AI 회사</b>: AI 기능을 쓸 때, 그 작업에 필요한 내용(브랜드 소개, 쓴 글, 지표 요약, 답장할 댓글 등)을 이용자의 API 키로 보냅니다. Anthropic PBC(미국, Claude) 또는 X.AI Corp.(미국, Grok) 가운데 이용자가 고른 곳입니다. 보관과 이용은 이용자가 그 회사와 맺은 약관을 따릅니다.</li>
         <li><b>Google LLC</b>(미국): Google 로그인을 확인할 때. 운영자가 Gmail로 메일을 보내도록 정해 두었으면 비밀번호 찾기 메일(받는 이메일 주소와 임시 비밀번호)도 Google을 거쳐 보냅니다.</li>
         <li><b>네트워크 제공자</b>: 올림은 운영자의 컴퓨터에서 돌아가며, 인터넷 연결을 위해 네트워크 제공자(예: Cloudflare, 미국)를 거칠 수 있습니다. 이때 접속 정보(IP 주소 등)와 주고받는 내용이 암호화된 채 그 회사의 서버를 지납니다.</li>

@@ -17,7 +17,7 @@ import {
 } from './auth.ts'
 import { blueskyClientMetadata, blueskyJwks, blueskyOAuthStatus, finishBlueskyOAuth, pruneBlueskySessions, startBlueskyOAuth } from './bluesky-oauth.ts'
 import {
-  deauthorizeSocialUser, deleteSocialUserData, finishSocialOAuth, readSignedRequest, removeSocialConfig, saveSocialConfig, socialProviders, socialStatus,
+  deauthorizeSocialUser, deleteSocialUserData, finishSocialOAuth, readSignedRequest, removeSocialConfig, revokeSocialAccount, saveSocialConfig, socialProviders, socialStatus,
   startSocialOAuth,
 } from './social-oauth.ts'
 import { createBrand, deleteBrand, updateBrand } from './brands.ts'
@@ -499,7 +499,7 @@ export function createApp(ctx: Ctx, options: { secureCookie: boolean }) {
   api.post('/brands', async (c) => c.json(createBrand(ctx, await readBody(c, Schemas.brand), viewer(c))))
   api.patch('/brands/:id', async (c) => c.json(updateBrand(ctx, idParam(c), await readBody(c, Schemas.brand), actor(c))))
   api.delete('/brands/:id', async (c) => {
-    deleteBrand(ctx, idParam(c), actor(c))
+    await deleteBrand(ctx, idParam(c), actor(c))
     // 브랜드와 함께 지워진 Bluesky 로그인은 Bluesky에도 폐기를 요청한다.
     await pruneBlueskySessions(ctx)
     return c.json({ ok: true })
@@ -510,6 +510,8 @@ export function createApp(ctx: Ctx, options: { secureCookie: boolean }) {
   api.patch('/accounts/:id', async (c) => c.json(setAccountStatus(ctx, idParam(c), (await readBody(c, Schemas.accountPatch)).status, actor(c))))
   api.post('/accounts/:id/sync', async (c) => c.json(await syncAccount(ctx, idParam(c))))
   api.delete('/accounts/:id', async (c) => {
+    // 지원하는 네트워크(YouTube)는 올림에서 지우기 전에 그쪽 토큰도 취소한다.
+    await revokeSocialAccount(ctx, getAccount(ctx, idParam(c)))
     removeAccount(ctx, idParam(c), actor(c))
     // 이 계정만 쓰던 Bluesky 로그인은 Bluesky에도 폐기를 요청하고 저장한 토큰을 지운다.
     await pruneBlueskySessions(ctx)

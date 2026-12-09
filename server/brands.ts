@@ -1,5 +1,6 @@
 import { AppError, getBrand, logActivity, toBrand } from './domain.ts'
-import type { BrandRow, Ctx } from './domain.ts'
+import type { AccountRow, BrandRow, Ctx } from './domain.ts'
+import { revokeSocialAccounts } from './social-oauth.ts'
 import { isValidTimeZone } from './time.ts'
 import type { Brand, BrandInput } from './types.ts'
 import { memberLimits } from './users.ts'
@@ -49,11 +50,13 @@ export function updateBrand(ctx: Ctx, id: number, input: Partial<BrandInput>, ac
   return toBrand(ctx, getBrand(ctx, id))
 }
 
-export function deleteBrand(ctx: Ctx, id: number, actor: string) {
+export async function deleteBrand(ctx: Ctx, id: number, actor: string) {
   const brand = getBrand(ctx, id)
   // 내 브랜드가 하나만 남으면 지우지 않는다(브랜드가 없으면 화면이 첫 브랜드 만들기로 돌아간다).
   const count = ctx.db.value<number>('SELECT COUNT(*) FROM brands WHERE owner_id = ?', brand.owner_id) ?? 0
   if (count <= 1) throw new AppError(409, '브랜드가 하나뿐이라 지울 수 없습니다. 새 브랜드를 먼저 만들어 주세요.')
+  // 브랜드와 함께 지워질 계정의 토큰을 네트워크에서도 취소한다(지원하는 네트워크만, 실패는 무시).
+  await revokeSocialAccounts(ctx, ctx.db.all<AccountRow>('SELECT * FROM accounts WHERE brand_id = ?', id))
   ctx.db.run('DELETE FROM brands WHERE id = ?', id)
   logActivity(ctx, actor, '브랜드 삭제', brand.name, null)
 }

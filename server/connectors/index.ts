@@ -5,15 +5,20 @@ import { bluesky } from './bluesky.ts'
 import { facebook, facebookProvider } from './facebook.ts'
 import { instagram, instagramProvider } from './instagram.ts'
 import { linkedin, linkedinProvider } from './linkedin.ts'
+import { pinterest, pinterestProvider } from './pinterest.ts'
 import { threads, threadsProvider } from './threads.ts'
+import { tiktok, tiktokProvider } from './tiktok.ts'
+import { youtube, youtubeProvider } from './youtube.ts'
 import { socialAccessToken } from '../social-oauth.ts'
 import { registerSocialProvider, socialProvider } from '../social-registry.ts'
 import type { LiveAccountRef, LiveConnector } from './types.ts'
 
 // 소셜 로그인(개발자 앱 + OAuth)으로 연결하는 네트워크
-for (const provider of [threadsProvider, instagramProvider, facebookProvider, linkedinProvider]) registerSocialProvider(provider)
+for (const provider of [threadsProvider, instagramProvider, facebookProvider, linkedinProvider, youtubeProvider, tiktokProvider, pinterestProvider]) {
+  registerSocialProvider(provider)
+}
 
-const CONNECTORS: Partial<Record<Network, LiveConnector>> = { bluesky, threads, instagram, facebook, linkedin }
+const CONNECTORS: Partial<Record<Network, LiveConnector>> = { bluesky, threads, instagram, facebook, linkedin, youtube, tiktok, pinterest }
 
 /** 실제 연결을 지원하는 네트워크의 커넥터. 아직 없으면 null(데모로만 쓸 수 있다). */
 export function liveConnector(network: Network): LiveConnector | null {

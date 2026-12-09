@@ -58,6 +58,13 @@ export interface PublishInput {
   link: string
 }
 
+/** 게시 결과. notice는 성공했지만 사용자가 알아야 할 안내(예: TikTok에 나만 보기로 올림)다. 플래너가 활동 기록에 남긴다. */
+export interface PublishResult {
+  externalId: string
+  url: string
+  notice?: string
+}
+
 /** OAuth로 연결한 계정의 요청 통로. 인증(DPoP)·토큰 갱신은 이 안에서 처리하고, 실패하면 ConnectorError를 던진다. */
 export interface OAuthChannel {
   did: string
@@ -83,7 +90,7 @@ export interface LiveConnector {
   /** 연결할 때 자격 증명을 확인하고 프로필을 받아 온다. 저장할 자격 증명을 돌려준다. */
   connect(handle: string, credentials: Record<string, string>): Promise<{ profile: ProfileSnapshot; credentials: Record<string, string> }>
   fetchAccount(account: LiveAccountRef): Promise<{ profile: ProfileSnapshot; posts: PostSnapshot[]; inbox: InboxSnapshot[] }>
-  publish(account: LiveAccountRef, input: PublishInput): Promise<{ externalId: string; url: string }>
+  publish(account: LiveAccountRef, input: PublishInput): Promise<PublishResult>
   reply(account: LiveAccountRef, ref: string, text: string): Promise<{ externalId: string; url: string }>
   /** 로그인 없이 공개 프로필·게시물을 읽는다(경쟁사 분석용). 공개 API가 없는 네트워크(Threads)는 없다. */
   fetchPublic?(handle: string): Promise<{ profile: ProfileSnapshot; posts: PostSnapshot[] }>

@@ -81,6 +81,42 @@ const GUIDES: Record<SocialNetwork, Guide> = {
       "Auth 탭의 'Authorized redirect URLs for your app'에 위 리디렉션 URI를 넣고, 같은 탭의 Client ID와 Primary Client Secret을 아래에 붙여 넣습니다.",
     ],
   },
+  youtube: {
+    permissions: '내 채널 정보·영상 지표 읽기, 동영상 올리기',
+    caution: "동영상 1개만 올릴 수 있고, 문구의 첫 줄이 영상 제목(100자), 전체가 설명이 됩니다. 영상은 공개로 올라갑니다. Google 동의 화면이 '테스트' 상태면 7일마다 다시 연결해야 합니다.",
+    note: 'Google 로그인으로 내 YouTube 채널을 연결합니다. 동영상 업로드와 조회·좋아요·댓글 지표를 지원합니다.',
+    autoRenew: true,
+    idPlaceholder: '1234567890-abc123.apps.googleusercontent.com',
+    steps: [
+      <><a href="https://console.cloud.google.com/" target="_blank" rel="noreferrer">Google Cloud 콘솔 <ExternalLink size={12} /></a>에서 프로젝트를 만들고, API 및 서비스 › 라이브러리에서 YouTube Data API v3를 사용 설정합니다.</>,
+      "Google 인증 플랫폼에서 앱 정보를 넣고(대상: 외부, 테스트 사용자에 연결할 Google 계정), 데이터 액세스에 youtube.upload·youtube.readonly 범위를 추가합니다.",
+      "클라이언트 › 클라이언트 만들기 › 웹 애플리케이션에서 승인된 리디렉션 URI에 위 주소를 넣고, 만들어진 클라이언트 ID와 보안 비밀번호를 아래에 넣습니다.",
+    ],
+  },
+  tiktok: {
+    permissions: '프로필·팔로워 수 보기, 내 영상 목록 보기, 동영상 올리기',
+    caution: '앱이 TikTok 감사를 받기 전에는 나만 보기(SELF_ONLY)로만 올라가고, 올리는 TikTok 계정도 비공개 계정이어야 합니다. 동영상(MP4·MOV) 1개만 올릴 수 있습니다.',
+    note: 'TikTok 로그인으로 계정을 연결합니다. 동영상 게시와 조회·좋아요·댓글·공유 지표를 지원합니다.',
+    autoRenew: true,
+    idPlaceholder: 'aw1b2c3d4e5f6g7h',
+    steps: [
+      <><a href="https://developers.tiktok.com/apps/" target="_blank" rel="noreferrer">TikTok for Developers <ExternalLink size={12} /></a>에서 Manage apps › Connect an app으로 앱을 만들고, App details(이름·아이콘·설명·웹사이트·개인정보처리방침·약관 URL, Platforms: Web)를 채웁니다.</>,
+      'Add products에서 Login Kit과 Content Posting API(Direct Post 켜기)를 추가하고, Scopes에 user.info.basic·user.info.stats·video.list·video.publish를 넣습니다.',
+      "Login Kit의 Redirect URI에 위 리디렉션 URI를 넣고, Credentials의 Client key와 Client secret을 아래에 넣습니다. 감사 전에는 Sandbox에서 Target users에 내 계정을 넣어 시험합니다.",
+    ],
+  },
+  pinterest: {
+    permissions: '프로필·보드·핀 읽기, 보드와 핀 만들기',
+    caution: "Pinterest 비즈니스 계정이 필요합니다. 사진(JPG·PNG) 1장으로 핀을 만들어 '올림' 보드에 올립니다. 체험 접근(Trial) 앱은 sandbox에서만 핀을 만들 수 있어, 앱 ID 앞에 sandbox:를 붙여 등록합니다.",
+    note: "Pinterest 로그인으로 비즈니스 계정을 연결합니다. 이미지 핀 게시와 노출·저장·클릭 지표를 지원합니다.",
+    autoRenew: true,
+    idPlaceholder: 'sandbox:1234567',
+    steps: [
+      <><a href="https://developers.pinterest.com/apps/" target="_blank" rel="noreferrer">Pinterest Developers <ExternalLink size={12} /></a>에서 비즈니스 계정으로 로그인해 My apps › Connect app으로 앱을 신청합니다(체험 접근).</>,
+      '승인되면 My apps › Manage › Configure의 Redirect URIs에 위 주소를 넣습니다.',
+      'App ID와 App secret key를 아래에 넣습니다. 체험 접근이면 App ID 앞에 sandbox:를 붙입니다(예: sandbox:1234567). Standard 승인을 받으면 sandbox:를 빼고 저장한 뒤 다시 연결합니다.',
+    ],
+  },
 }
 
 const RESULTS: Record<string, string> = {

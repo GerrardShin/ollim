@@ -5,7 +5,7 @@ export const NETWORK_IDS = ['instagram', 'facebook', 'threads', 'x', 'linkedin',
 export type Network = (typeof NETWORK_IDS)[number]
 
 /** 개발자 앱을 등록해 소셜 로그인(OAuth)으로 연결하는 네트워크(Bluesky는 따로 bluesky-oauth.ts) */
-export const SOCIAL_NETWORKS = ['threads', 'instagram', 'facebook', 'linkedin'] as const satisfies readonly Network[]
+export const SOCIAL_NETWORKS = ['threads', 'instagram', 'facebook', 'linkedin', 'youtube', 'tiktok', 'pinterest'] as const satisfies readonly Network[]
 export type SocialNetwork = (typeof SOCIAL_NETWORKS)[number]
 export const isSocialNetwork = (network: string): network is SocialNetwork => (SOCIAL_NETWORKS as readonly string[]).includes(network)
 
@@ -76,15 +76,16 @@ export const NETWORKS: Record<Network, NetworkInfo> = {
   },
   tiktok: {
     id: 'tiktok', label: 'TikTok', color: '#101010', maxChars: 2200, mediaRequired: 'video', maxMedia: 1,
-    metrics: { impressions: true, reach: true, saves: true, videoViews: true },
+    // TikTok Display API는 도달·저장 수를 주지 않는다.
+    metrics: { impressions: true, reach: false, saves: false, videoViews: true },
     kinds: ['video'],
-    live: 'planned', liveNote: 'TikTok 개발자 앱(Content Posting API) 승인이 필요합니다.',
+    live: 'planned', liveNote: '관리자가 TikTok 개발자 앱(Login Kit·Content Posting API)을 등록하면 TikTok 로그인으로 실제 연결됩니다. 감사 전에는 나만 보기로만 올라갑니다.',
   },
   youtube: {
     id: 'youtube', label: 'YouTube', color: '#FF0000', maxChars: 5000, mediaRequired: 'video', maxMedia: 1,
     metrics: { impressions: true, reach: false, saves: false, videoViews: true },
     kinds: ['video'],
-    live: 'planned', liveNote: 'Google Cloud 프로젝트(YouTube Data API)와 OAuth 동의 화면 설정이 필요합니다.',
+    live: 'planned', liveNote: '관리자가 Google Cloud OAuth 클라이언트(YouTube Data API)를 등록하면 Google 로그인으로 내 채널에 실제로 올립니다.',
   },
   bluesky: {
     id: 'bluesky', label: 'Bluesky', color: '#1185FE', maxChars: 300, mediaRequired: 'none', maxMedia: 4,
@@ -95,8 +96,8 @@ export const NETWORKS: Record<Network, NetworkInfo> = {
   pinterest: {
     id: 'pinterest', label: 'Pinterest', color: '#BD081C', maxChars: 500, mediaRequired: 'image', maxMedia: 1,
     metrics: { impressions: true, reach: false, saves: true, videoViews: false },
-    kinds: ['image', 'video'],
-    live: 'planned', liveNote: 'Pinterest 개발자 앱(Standard 접근 권한)이 필요합니다.',
+    kinds: ['image'],
+    live: 'planned', liveNote: '관리자가 Pinterest 개발자 앱을 등록하면 Pinterest 로그인으로 실제 연결됩니다(체험 접근은 sandbox, 공개 핀은 Standard 승인 필요).',
   },
   naver_blog: {
     // 네이버는 블로그 본문 글자 수 상한을 공식 문서로 밝히지 않는다. 근거 없는 숫자를 지어내지 않도록
@@ -199,7 +200,8 @@ export function profileUrl(network: Network, handle: string): string {
     case 'x': return `https://x.com/${h}`
     case 'linkedin': return `https://www.linkedin.com/company/${h}/`
     case 'tiktok': return `https://www.tiktok.com/@${h}`
-    case 'youtube': return `https://www.youtube.com/@${h}`
+    // customUrl이 없는 채널은 채널 ID(UC…)를 핸들로 쓴다.
+    case 'youtube': return /^UC[\w-]{22}$/.test(normalizeHandle(handle)) ? `https://www.youtube.com/channel/${h}` : `https://www.youtube.com/@${h}`
     case 'bluesky': return `https://bsky.app/profile/${h}`
     case 'pinterest': return `https://www.pinterest.com/${h}/`
     case 'naver_blog': return `https://blog.naver.com/${h}`

@@ -11,8 +11,9 @@ import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pruneBlueskySessions } from './bluesky-oauth.ts'
 import { AppError, logActivity } from './domain.ts'
-import type { Ctx } from './domain.ts'
+import type { AccountRow, Ctx } from './domain.ts'
 import { PRIVACY_VERSION } from './privacy.ts'
+import { revokeSocialAccounts } from './social-oauth.ts'
 import { MINUTE } from './time.ts'
 import type { AdminUser, Me, SignupInput, SignupSettings, SignupSettingsInput } from './types.ts'
 import type { Viewer } from './viewer.ts'
@@ -244,6 +245,8 @@ async function deleteUserData(ctx: Ctx, userId: number) {
   const user = ctx.db.get<{ email: string }>('SELECT email FROM users WHERE id = ?', userId)
   if (!user) return
   const files = ctx.db.all<{ file: string }>('SELECT file FROM media WHERE user_id = ?', userId).map((row) => row.file)
+  // 함께 지워질 계정의 토큰을 네트워크에서도 취소한다(지원하는 네트워크만, 실패는 무시).
+  await revokeSocialAccounts(ctx, ctx.db.all<AccountRow>('SELECT a.* FROM accounts a JOIN brands b ON b.id = a.brand_id WHERE b.owner_id = ?', userId))
   ctx.db.tx(() => {
     ctx.db.run('DELETE FROM activity WHERE user_id = ? OR brand_id IN (SELECT id FROM brands WHERE owner_id = ?)', userId, userId)
     ctx.db.run('DELETE FROM media WHERE user_id = ?', userId)

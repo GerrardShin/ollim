@@ -53,9 +53,9 @@ Every chart has a "view as table" option. Dark mode and phone screens are suppor
 | **Facebook Pages** | **Live** once an admin registers a Meta app: posting to Pages you manage (text, links with preview, photos and albums), reactions, comments and shares | Facebook sign-in with a Meta developer app, and Ollim on a public `https://` address. Personal profiles cannot be posted to |
 | **LinkedIn** | **Live** once an admin registers a LinkedIn app: posting to your personal profile (text, links, up to 20 photos). No metrics | LinkedIn sign-in with a LinkedIn developer app (Share on LinkedIn). Sign in again every 60 days |
 | X | Demo account | Paid X API plan (Basic or higher) |
-| TikTok | Demo account | Content Posting API approval |
-| YouTube | Demo account | Google Cloud project and OAuth |
-| Pinterest | Demo account | Pinterest developer app (Standard access) |
+| **YouTube** | **Live** once an admin registers a Google OAuth client: video upload (first line = title), channel and video metrics | Google Cloud project with YouTube Data API v3. Public uploads no longer need an audit; a consent screen left in Testing signs out every 7 days |
+| **TikTok** | **Live** once an admin registers a TikTok app: video posting, account and video metrics | TikTok developer app (Login Kit, Content Posting API). Before TikTok's audit, posts are private (SELF_ONLY) and the posting account must be private |
+| **Pinterest** | **Live** once an admin registers a Pinterest app: image Pins on an "올림" board, Pin metrics | Pinterest business account and developer app. Trial access works only in the sandbox (prefix the app ID with `sandbox:`); public Pins need Standard access |
 | **Naver Blog** | **Manual publishing**: schedule and organize posts, then copy and publish them yourself | Blog ID only (no password) |
 
 Demo accounts collect simulated metrics every day. Posting to them does not publish anything; it is only recorded in analytics.
@@ -223,6 +223,14 @@ These work like Threads: an admin registers one developer app per network under 
 - **LinkedIn** (personal profile): create an app at LinkedIn Developers (it needs a LinkedIn company page, which is free), add **Sign In with LinkedIn using OpenID Connect** and **Share on LinkedIn**, put the redirect URL (`/api/linkedin/oauth/callback`) under **Auth**, and paste the Client ID and Primary Client Secret (or `LINKEDIN_CLIENT_ID` and `LINKEDIN_CLIENT_SECRET`). Permissions: `openid`, `profile`, `w_member_social`. LinkedIn keeps the sign-in for 60 days and gives ordinary apps no refresh token, so reconnect before it ends. Metrics, company pages and videos are not available without LinkedIn's separate approval.
 - Not yet supported on these networks: inbox replies and competitor analysis (competitors stay demo data).
 
+### YouTube, TikTok and Pinterest sign-in (OAuth)
+
+Same flow as the others: an admin registers a developer app under **Settings > My account**, then users press **Sign in with …** in **Connections**.
+
+- **YouTube**: in Google Cloud, enable **YouTube Data API v3**, set up the Google Auth Platform (external audience, test users while in Testing, scopes `youtube.upload` and `youtube.readonly`) and create a **Web application** client with the redirect URI `/api/youtube/oauth/callback`. Enter the client ID and secret (or `YOUTUBE_CLIENT_ID` and `YOUTUBE_CLIENT_SECRET`, separate from the Google sign-in client). One video per post; the first line is the title (100 characters, no `<` `>`) and the whole text is the description. Disconnecting revokes the Google token. Uploads are limited to 100 per project per day.
+- **TikTok**: create an app at TikTok for Developers with **Login Kit** and **Content Posting API** (Direct Post), scopes `user.info.basic`, `user.info.stats`, `video.list`, `video.publish`, and the redirect URI `/api/tiktok/oauth/callback`. Enter the client key and secret (or `TIKTOK_CLIENT_KEY` and `TIKTOK_CLIENT_SECRET`). One MP4 or MOV video per post, uploaded directly (no domain verification needed). Until TikTok audits the app, posts are SELF_ONLY and the account must be private. The audit also requires TikTok-specific composer controls that Ollim does not have yet.
+- **Pinterest**: use a business account, apply for an app at developers.pinterest.com, add the redirect URI `/api/pinterest/oauth/callback`, and enter the App ID and secret (or `PINTEREST_APP_ID` and `PINTEREST_APP_SECRET`). With trial access, prefix the app ID with `sandbox:` (or set `PINTEREST_SANDBOX=1`) to use the sandbox; after Standard access, remove it and reconnect. One JPG or PNG per Pin, posted to an "올림" board that Ollim creates if needed.
+
 ### Putting Ollim on the web (Cloudflare Tunnel)
 
 Ollim needs a computer that stays on: it keeps its own database and media and publishes scheduled posts itself, so static hosting and serverless platforms cannot run it. The simplest way to reach it from anywhere is to keep it on this PC and put a Cloudflare Tunnel in front of it.
@@ -287,6 +295,9 @@ In real mode, Ollim also reads `.env` in the project folder (see `.env.example`)
 | `INSTAGRAM_APP_ID` · `INSTAGRAM_APP_SECRET` · `INSTAGRAM_CONFIG_ID` | Instagram app. With a configuration ID it is the Meta app and unified login; without it, the Instagram app (Instagram login) | none |
 | `FACEBOOK_APP_ID` · `FACEBOOK_APP_SECRET` | Meta app for Facebook Pages | none |
 | `LINKEDIN_CLIENT_ID` · `LINKEDIN_CLIENT_SECRET` | LinkedIn developer app | none |
+| `YOUTUBE_CLIENT_ID` · `YOUTUBE_CLIENT_SECRET` | Google OAuth client for YouTube | none |
+| `TIKTOK_CLIENT_KEY` · `TIKTOK_CLIENT_SECRET` | TikTok developer app | none |
+| `PINTEREST_APP_ID` · `PINTEREST_APP_SECRET` · `PINTEREST_SANDBOX` | Pinterest developer app; `PINTEREST_SANDBOX=1` uses the sandbox | none |
 | `SMTP_HOST` · `SMTP_PORT` · `SMTP_SECURITY` | Mail server for password reset emails (can also be set on the page). `SMTP_SECURITY` is `ssl` or `starttls` | none · 465 (`ssl`) or 587 (`starttls`) · `ssl` |
 | `SMTP_USER` · `SMTP_PASSWORD` · `SMTP_FROM` | Mail server sign-in and sender address | none · none · `SMTP_USER` |
 | `OLLIM_AI_PROVIDER` | In-app AI provider, `claude` or `grok` (fixes it; otherwise picked on the page). Admins only | none |
@@ -357,9 +368,9 @@ Stack: Node.js 24 (TypeScript run directly, Hono, built-in `node:sqlite`) · Rea
 | **Facebook 페이지** | 관리자가 Meta 앱을 등록하면 **실제 연결**: 내가 관리하는 페이지에 게시(글·미리보기 링크·사진·앨범), 반응·댓글·공유 수 | Meta 개발자 앱과 Facebook 로그인, 올림이 `https://` 공개 주소일 것. 개인 프로필에는 올릴 수 없음 |
 | **LinkedIn** | 관리자가 LinkedIn 앱을 등록하면 **실제 연결**: 개인 프로필에 게시(글·링크·사진 20장까지). 지표는 없음 | LinkedIn 개발자 앱(Share on LinkedIn)과 LinkedIn 로그인. 60일마다 다시 연결 |
 | X | 데모 계정 | X API 유료 요금제(Basic 이상) |
-| TikTok | 데모 계정 | Content Posting API 승인 |
-| YouTube | 데모 계정 | Google Cloud 프로젝트와 OAuth |
-| Pinterest | 데모 계정 | Pinterest 개발자 앱(Standard 접근) |
+| **YouTube** | 관리자가 Google OAuth 클라이언트를 등록하면 **실제 연결**: 동영상 업로드(첫 줄이 제목), 채널·영상 지표 | YouTube Data API v3를 켠 Google Cloud 프로젝트. 공개 업로드에 감사가 더는 필요 없음. 동의 화면이 '테스트'면 7일마다 다시 연결 |
+| **TikTok** | 관리자가 TikTok 앱을 등록하면 **실제 연결**: 동영상 게시, 계정·영상 지표 | TikTok 개발자 앱(Login Kit, Content Posting API). 감사 전에는 나만 보기로 올라가고 올리는 계정도 비공개여야 함 |
+| **Pinterest** | 관리자가 Pinterest 앱을 등록하면 **실제 연결**: '올림' 보드에 이미지 핀, 핀 지표 | Pinterest 비즈니스 계정과 개발자 앱. 체험 접근은 sandbox만(앱 ID 앞에 `sandbox:`), 공개 핀은 Standard 승인 필요 |
 | **네이버 블로그** | **직접 게시**: 글을 예약·정리해 두고, 복사해서 직접 발행 | 블로그 아이디만(비밀번호 없음) |
 
 데모 계정은 가상 지표가 매일 쌓이고, 게시하면 실제로 올라가지 않고 분석 데이터에만 기록됩니다.
@@ -518,6 +529,14 @@ Threads와 같은 방식입니다. 관리자가 **설정 > 내 계정**에서 �
 - **LinkedIn**(개인 프로필): LinkedIn Developers에서 앱을 만들고(LinkedIn 회사 페이지가 하나 필요, 무료), **Sign In with LinkedIn using OpenID Connect**와 **Share on LinkedIn**을 추가합니다. **Auth**에 리디렉션 URL(`/api/linkedin/oauth/callback`)을 넣고 Client ID와 Primary Client Secret을 붙여 넣습니다(또는 `LINKEDIN_CLIENT_ID`·`LINKEDIN_CLIENT_SECRET`). 권한은 `openid`·`profile`·`w_member_social`입니다. LinkedIn은 로그인을 60일만 유지하고 일반 앱에는 갱신 토큰을 주지 않아, 끝나기 전에 다시 연결해야 합니다. 지표·회사 페이지·동영상은 LinkedIn의 별도 승인이 있어야 해서 지원하지 않습니다.
 - 이 네트워크들에서 아직 안 되는 것: 인박스 답장과 경쟁사 분석(경쟁사는 데모 데이터로 둡니다).
 
+### YouTube·TikTok·Pinterest 로그인 (OAuth)
+
+다른 네트워크와 같은 방식입니다. 관리자가 **설정 > 내 계정**에 개발자 앱을 등록하면 사용자는 **계정 연결**에서 **…에서 로그인**을 누릅니다.
+
+- **YouTube**: Google Cloud에서 **YouTube Data API v3**를 켜고, Google 인증 플랫폼(대상 외부, 테스트 중에는 테스트 사용자, 범위 `youtube.upload`·`youtube.readonly`)을 설정한 뒤, 리디렉션 URI `/api/youtube/oauth/callback`로 **웹 애플리케이션** 클라이언트를 만듭니다. 클라이언트 ID와 보안 비밀번호를 넣습니다(또는 `YOUTUBE_CLIENT_ID`·`YOUTUBE_CLIENT_SECRET`, Google 로그인용 클라이언트와 따로). 글마다 동영상 1개, 첫 줄이 제목(100자, `<` `>` 불가), 전체가 설명입니다. 연결을 해제하면 Google 토큰도 취소합니다. 업로드는 프로젝트당 하루 100개까지입니다.
+- **TikTok**: TikTok for Developers에서 **Login Kit**과 **Content Posting API**(Direct Post)를 넣은 앱을 만들고, 범위 `user.info.basic`·`user.info.stats`·`video.list`·`video.publish`, 리디렉션 URI `/api/tiktok/oauth/callback`을 넣습니다. Client key와 secret을 넣습니다(또는 `TIKTOK_CLIENT_KEY`·`TIKTOK_CLIENT_SECRET`). 글마다 MP4·MOV 동영상 1개를 직접 올립니다(도메인 확인 필요 없음). TikTok 감사 전에는 나만 보기로 올라가고 계정도 비공개여야 합니다. 감사에는 올림에 아직 없는 TikTok 전용 게시 화면이 필요합니다.
+- **Pinterest**: 비즈니스 계정으로 developers.pinterest.com에서 앱을 신청하고, 리디렉션 URI `/api/pinterest/oauth/callback`을 넣은 뒤 App ID와 secret을 넣습니다(또는 `PINTEREST_APP_ID`·`PINTEREST_APP_SECRET`). 체험 접근이면 앱 ID 앞에 `sandbox:`를 붙여 sandbox를 씁니다(또는 `PINTEREST_SANDBOX=1`). Standard 승인 뒤에는 떼고 다시 연결합니다. 핀마다 JPG·PNG 1장, '올림' 보드(없으면 만듦)에 올립니다.
+
 ### 웹에 올리기 (Cloudflare Tunnel)
 
 올림은 늘 켜져 있는 컴퓨터가 필요합니다. DB와 미디어를 스스로 저장하고 예약 글도 스스로 올리기 때문에, 정적 호스팅이나 서버리스에서는 돌릴 수 없습니다. 어디서나 열려면 이 PC에서 그대로 돌리고 앞에 Cloudflare Tunnel을 두는 것이 가장 간단합니다.
@@ -582,6 +601,9 @@ data/             app.db, demo.db, media/, secret.key.dpapi 또는 secret.key (g
 | `INSTAGRAM_APP_ID` · `INSTAGRAM_APP_SECRET` · `INSTAGRAM_CONFIG_ID` | Instagram 앱. 구성 ID가 있으면 Meta 앱과 통합 로그인, 없으면 Instagram 앱(Instagram 로그인) | 없음 |
 | `FACEBOOK_APP_ID` · `FACEBOOK_APP_SECRET` | Facebook 페이지용 Meta 앱 | 없음 |
 | `LINKEDIN_CLIENT_ID` · `LINKEDIN_CLIENT_SECRET` | LinkedIn 개발자 앱 | 없음 |
+| `YOUTUBE_CLIENT_ID` · `YOUTUBE_CLIENT_SECRET` | YouTube용 Google OAuth 클라이언트 | 없음 |
+| `TIKTOK_CLIENT_KEY` · `TIKTOK_CLIENT_SECRET` | TikTok 개발자 앱 | 없음 |
+| `PINTEREST_APP_ID` · `PINTEREST_APP_SECRET` · `PINTEREST_SANDBOX` | Pinterest 개발자 앱, `PINTEREST_SANDBOX=1`이면 sandbox | 없음 |
 | `SMTP_HOST` · `SMTP_PORT` · `SMTP_SECURITY` | 비밀번호 초기화 메일을 보낼 서버(화면에서 넣어도 됨). `SMTP_SECURITY`는 `ssl` 또는 `starttls` | 없음 · 465(`ssl`) 또는 587(`starttls`) · `ssl` |
 | `SMTP_USER` · `SMTP_PASSWORD` · `SMTP_FROM` | 메일 서버 로그인과 보내는 사람 주소 | 없음 · 없음 · `SMTP_USER` |
 | `OLLIM_AI_PROVIDER` | 앱 안의 AI, `claude` 또는 `grok`(정하면 고정, 없으면 화면에서 고름). 관리자에게만 적용 | 없음 |

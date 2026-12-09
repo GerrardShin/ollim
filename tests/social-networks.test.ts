@@ -235,7 +235,7 @@ test('네 네트워크의 소셜 로그인 상태가 화면 상태에 들어 있
   const e = await env()
   try {
     const state = (await e.call<AppState>('GET', '/api/state')).data
-    assert.deepEqual(Object.keys(state.social_login).sort(), ['facebook', 'instagram', 'linkedin', 'threads'])
+    assert.deepEqual(Object.keys(state.social_login).sort(), ['facebook', 'instagram', 'linkedin', 'pinterest', 'threads', 'tiktok', 'youtube'])
     assert.equal(state.social_login.instagram.enabled, false)
     const li = (await e.call<SocialAppStatus>('GET', '/api/linkedin')).data
     assert.equal(li.deauthorize_url, null)

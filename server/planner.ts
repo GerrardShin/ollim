@@ -4,8 +4,12 @@ import { liveConnector, liveRef } from './connectors/index.ts'
 import { facebookMediaProblem } from './connectors/facebook.ts'
 import { instagramMediaProblem } from './connectors/instagram.ts'
 import { linkedinMediaProblem } from './connectors/linkedin.ts'
+import { pinterestMediaProblem } from './connectors/pinterest.ts'
 import { threadsMediaProblem } from './connectors/threads.ts'
+import { tiktokMediaProblem } from './connectors/tiktok.ts'
+import { youtubeMediaProblem, youtubeTextProblem } from './connectors/youtube.ts'
 import { ConnectorError } from './connectors/types.ts'
+import type { PublishResult } from './connectors/types.ts'
 import { AppError, canSeeBrand, excerpt, getAccount, getBrand, isHttpUrl, logActivity, parseJson } from './domain.ts'
 import type { AccountRow, Ctx } from './domain.ts'
 import { canUseMedia, isLocalMediaUrl, loadForPublish, mediaSize, mimeOfMedia } from './media.ts'
@@ -48,6 +52,18 @@ interface TargetDbRow {
 }
 
 const MAX_ATTEMPTS = 3
+/**
+ * 게시를 잡아 두는 시간. 스케줄러는 이 시각이 지나도록 '게시 중'인 대상을 '서버가 멈췄다'고 보고 실패로 바꾼다.
+ * 커넥터는 게시 하나를 15분 안에 끝내거나 멈추고(YouTube·TikTok은 전체 마감 시각을 둔다),
+ * 게시하는 동안에는 심장 박동(PUBLISH_HEARTBEAT_MS)마다 이 시간을 다시 늘린다.
+ */
+const PUBLISH_HOLD = 20 * MINUTE
+let heartbeatMs = MINUTE
+
+/** 테스트 전용: 심장 박동 간격을 줄인다. null이면 되돌린다. */
+export function setPublishHeartbeatForTest(ms: number | null) {
+  heartbeatMs = ms ?? MINUTE
+}
 
 type MediaProblem = (media: { kind: 'image' | 'video'; mime: string; size?: number }) => string | null
 /** 실제 연결 계정에 붙일 첨부 검사. byUrl이면 파일 대신 공개 주소를 넘기는 네트워크다. */
@@ -56,6 +72,10 @@ const MEDIA_CHECKS: Partial<Record<Network, { byUrl: boolean; problem: MediaProb
   instagram: { byUrl: true, problem: instagramMediaProblem },
   facebook: { byUrl: true, problem: facebookMediaProblem },
   linkedin: { byUrl: false, problem: linkedinMediaProblem },
+  // 아래 셋은 파일을 직접 올린다(TikTok FILE_UPLOAD, Pinterest image_base64, YouTube 재개 가능 업로드).
+  youtube: { byUrl: false, problem: youtubeMediaProblem },
+  tiktok: { byUrl: false, problem: tiktokMediaProblem },
+  pinterest: { byUrl: false, problem: pinterestMediaProblem },
 }
 
 function hydrate(ctx: Ctx, rows: PostDbRow[]): PlannedPost[] {
@@ -269,6 +289,16 @@ export async function validatePlanned(ctx: Ctx, brandId: number, raw: PlannedPos
         const problem = check.problem({ kind: item.kind, mime: mimeOfMedia(item.url, item.kind), size: (await mediaSize(ctx, item.url)) ?? undefined })
         if (problem) rule(`${problem} (${item.name ?? '첨부'})`, id)
       }
+      if (account.network === 'youtube') {
+        // YouTube는 첫 줄이 제목(100자, < > 금지), 전체가 설명(5,000바이트)이다. 정책상 사용자가 쓴 글을 고치지 않고 막기만 한다.
+        const problem = youtubeTextProblem(input.overrides?.[String(id)] ?? input.text, input.link ?? '')
+        if (problem) rule(problem, id)
+        warning('YouTube에는 공개 영상으로 올라갑니다.', id)
+      }
+      if (account.network === 'tiktok') {
+        warning('TikTok에는 나만 보기(비공개)로 올라갑니다(공개 범위 고르기는 아직 없습니다). TikTok 앱이 감사를 받기 전에는 올리는 TikTok 계정도 비공개 계정이어야 합니다.', id)
+      }
+      if (account.network === 'pinterest') warning("Pinterest 핀은 '올림' 보드에 올라갑니다(없으면 처음 올릴 때 만듭니다).", id)
       if (account.network === 'threads' && input.media.length === 1 && input.link) {
         warning('Threads 링크 미리보기 카드는 글만 올릴 때 붙습니다. 링크는 본문 끝에 들어갑니다.', id)
       }
@@ -384,34 +414,60 @@ export async function publishNow(ctx: Ctx, id: number, actor: string): Promise<P
   })
   logActivity(ctx, actor, '지금 게시', excerpt(post.text), post.brand_id)
   const targets = ctx.db.all<{ id: number }>("SELECT id FROM post_targets WHERE post_id = ? AND status = 'pending'", id)
-  for (const target of targets) await publishTarget(ctx, target.id)
+  for (const target of targets) await publishTarget(ctx, target.id, actor)
   return getPlanned(ctx, id)
 }
 
-/** 한 계정에 올린다. 다른 프로세스와 겹치지 않도록 먼저 '게시 중'으로 바꾼 쪽만 진행한다. */
-async function publishTarget(ctx: Ctx, targetId: number) {
+/**
+ * 한 계정에 올린다. 다른 프로세스와 겹치지 않도록 먼저 '게시 중'으로 바꾼 쪽만 진행한다.
+ * 결과는 아직 내가 '게시 중'으로 잡고 있을 때만 쓴다(그사이 다른 쪽이 상태를 바꿨으면 덮지 않는다).
+ */
+async function publishTarget(ctx: Ctx, targetId: number, actor = '예약 게시') {
   const now = Date.now()
   const claimed = ctx.db.run(
     "UPDATE post_targets SET status = 'publishing', attempts = attempts + 1, next_attempt_at = ? WHERE id = ? AND status = 'pending'",
-    // Threads 동영상처럼 처리를 기다리는 게시가 있어 넉넉히 잡는다(커넥터는 15분 안에 끝내거나 멈춘다).
-    now + 20 * MINUTE, targetId,
+    now + PUBLISH_HOLD, targetId,
   ).changes
   if (!claimed) return
+  // 게시하는 동안 주기적으로 잡아 둔 시간을 늘린다. 오래 걸리는 업로드(YouTube·TikTok)가 '서버가 멈췄다'로 실패 처리돼
+  // 다시 올라가는 일을 막는다. 끝나면(성공·실패 모두) 멈춘다.
+  const heartbeat = setInterval(() => {
+    try {
+      ctx.db.run("UPDATE post_targets SET next_attempt_at = ? WHERE id = ? AND status = 'publishing'", Date.now() + PUBLISH_HOLD, targetId)
+    } catch {
+      // DB가 닫혔으면(서버 종료·테스트 정리) 다음 박동도 의미가 없다.
+      clearInterval(heartbeat)
+    }
+  }, heartbeatMs)
+  heartbeat.unref?.()
+  try {
+    await publishClaimed(ctx, targetId, now, actor)
+  } finally {
+    clearInterval(heartbeat)
+  }
+}
+
+/** '게시 중'으로 잡은 대상이면 바꾸고, 바꿨는지 돌려준다. */
+const updateIfMine = (ctx: Ctx, targetId: number, sql: string, ...params: (string | number | null)[]) =>
+  ctx.db.run(`${sql} WHERE id = ? AND status = 'publishing'`, ...params, targetId).changes > 0
+
+async function publishClaimed(ctx: Ctx, targetId: number, now: number, actor: string) {
   const target = ctx.db.get<TargetDbRow>('SELECT t.*, a.network, a.handle FROM post_targets t JOIN accounts a ON a.id = t.account_id WHERE t.id = ?', targetId) as TargetDbRow
   const post = postRow(ctx, target.post_id)
   const account = getAccount(ctx, target.account_id)
   const media = parseJson<MediaItem[]>(post.media, [])
   const text = target.text_override ?? post.text
+  const who = `${NETWORKS[account.network].label} @${account.handle}`
   try {
     if (account.status === 'paused') throw new ConnectorError('계정이 일시정지 상태라 게시하지 않았습니다.')
     if (account.mode === 'manual') {
       // 직접 게시(네이버 블로그): 공식 글쓰기 API가 없어 어디에도 접속하지 않는다.
       // 사용자가 복사 화면에서 붙여넣고 발행한 뒤 '게시 완료'를 누를 때까지 기다린다.
-      ctx.db.run("UPDATE post_targets SET status = 'manual', error = '', next_attempt_at = NULL WHERE id = ?", targetId)
+      updateIfMine(ctx, targetId, "UPDATE post_targets SET status = 'manual', error = '', next_attempt_at = NULL")
       refreshPostStatus(ctx, post.id)
       return
     }
-    let result: { externalId: string; url: string }
+    let result: PublishResult
     if (account.mode === 'demo') {
       result = demoPublish(ctx, account, { text: composedText(text, post.link), media, link: post.link, targetId }, now)
     } else {
@@ -419,6 +475,7 @@ async function publishTarget(ctx: Ctx, targetId: number) {
       if (!connector) throw new ConnectorError(`${NETWORKS[account.network].label} 실제 게시는 아직 지원하지 않습니다.`)
       const files = await Promise.all(media.map((item) => loadForPublish(ctx, item)))
       result = await connector.publish(liveRef(ctx, account), { text, media: files, link: post.link })
+      // 실제로 올라간 글이라 대상 상태와 상관없이 지표 목록에는 남긴다.
       ctx.db.run(
         `INSERT OR IGNORE INTO network_posts (account_id, external_id, url, text, kind, thumbnail, published_at, followers_at, post_target_id, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -427,18 +484,26 @@ async function publishTarget(ctx: Ctx, targetId: number) {
         media.find((m) => m.kind === 'image')?.url ?? '', now, account.followers, targetId, now,
       )
     }
-    ctx.db.run(
-      "UPDATE post_targets SET status = 'published', external_id = ?, url = ?, published_at = ?, error = '', next_attempt_at = NULL WHERE id = ?",
-      result.externalId, isHttpUrl(result.url) ? result.url : '', now, targetId,
+    const mine = updateIfMine(
+      ctx, targetId,
+      "UPDATE post_targets SET status = 'published', external_id = ?, url = ?, published_at = ?, error = '', next_attempt_at = NULL",
+      result.externalId, isHttpUrl(result.url) ? result.url : '', now,
     )
+    if (!mine) {
+      // 그사이 다른 쪽(멈춘 게시 정리 등)이 이 대상의 상태를 바꿨다. 덮지 않고 실제로 올라갔다는 사실만 남긴다.
+      logActivity(ctx, actor, '늦게 끝난 게시', `${who} · 게시는 끝났지만 그사이 상태가 바뀌어 기록을 바꾸지 않았습니다. 실제로 올라갔으니 다시 게시하지 마세요.${isHttpUrl(result.url) ? ` ${result.url}` : ''}`, post.brand_id)
+    } else if (result.notice) {
+      // 네트워크가 알려 준 안내(예: TikTok 나만 보기로 올림). error 칸은 실패 전용이라 활동 기록에 남긴다.
+      logActivity(ctx, actor, '게시 안내', `${who} · ${result.notice}`, post.brand_id)
+    }
   } catch (error) {
     const message = error instanceof ConnectorError || error instanceof AppError ? error.message : `게시 중 오류가 났습니다: ${(error as Error).message}`
     const permanent = (error instanceof ConnectorError && (error.auth || !error.retry)) || (error instanceof AppError && error.status < 500) || account.status === 'paused'
     const attempts = target.attempts
     const retry = !permanent && attempts < MAX_ATTEMPTS
-    ctx.db.run(
-      'UPDATE post_targets SET status = ?, error = ?, next_attempt_at = ? WHERE id = ?',
-      retry ? 'pending' : 'failed', message, retry ? now + 2 ** attempts * MINUTE : null, targetId,
+    updateIfMine(
+      ctx, targetId, 'UPDATE post_targets SET status = ?, error = ?, next_attempt_at = ?',
+      retry ? 'pending' : 'failed', message, retry ? now + 2 ** attempts * MINUTE : null,
     )
     if (error instanceof ConnectorError && error.auth) {
       ctx.db.run("UPDATE accounts SET status = 'error', status_message = ? WHERE id = ?", message, account.id)

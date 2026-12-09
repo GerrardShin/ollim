@@ -22,6 +22,7 @@ import { AppError, getAccount, getBrand, isHttpUrl, logActivity } from './domain
 import type { AccountRow, Ctx } from './domain.ts'
 import { NETWORKS } from './networks.ts'
 import { removeAccount } from './sync.ts'
+import { socialProvider } from './social-registry.ts'
 import type { SocialAppStatus, SocialNetwork } from './types.ts'
 
 const DAY = 86_400_000
@@ -83,6 +84,8 @@ export interface SocialProvider {
   isTokenInvalid(error: unknown): boolean
   /** 오류를 사람이 읽을 문장으로(auth면 다시 연결) */
   explain(error: unknown): ConnectorError
+  /** 연결을 해제할 때 그 네트워크에 토큰 취소를 요청한다(YouTube 개발자 정책은 해제 즉시 취소를 요구한다). 실패해도 던지지 않는다. */
+  revoke?(token: string): Promise<void>
   /** Meta처럼 연결 해제·데이터 삭제 알림(signed_request)을 보내는지 */
   metaCallbacks: boolean
   /** 끝나면 다시 연결해 달라는 문장 */
@@ -425,6 +428,43 @@ export function deauthorizeSocialUser(ctx: Ctx, provider: SocialProvider, userId
 export function deleteSocialUserData(ctx: Ctx, provider: SocialProvider, userId: string): { url: string; confirmation_code: string } {
   for (const { id } of accountsOfUser(ctx, provider, userId)) removeAccount(ctx, id, `${provider.label} 데이터 삭제 요청`)
   return { url: `${ctx.baseUrl}/privacy`, confirmation_code: randomBytes(8).toString('hex') }
+}
+
+/** 계정을 지우기 전에 부른다: 그 계정의 토큰을 네트워크에서도 취소한다(지원하는 네트워크만, 실패는 무시). */
+export async function revokeSocialAccount(ctx: Ctx, account: AccountRow): Promise<void> {
+  await revokeSocialAccounts(ctx, [account])
+}
+
+/**
+ * 여러 계정을 한꺼번에 지우기 전에 부른다(브랜드 삭제·탈퇴·관리자의 회원 삭제).
+ * Google은 토큰 하나를 취소하면 같은 앱이 그 사람에게 받은 권한을 모두 거두므로, 같은 채널(network·external_id)을
+ * 지우지 않고 남는 다른 실제 계정이 있으면 취소하지 않는다. 지울 계정끼리 같은 채널이면 그중 하나(마지막)만 취소한다.
+ * 실패는 삼킨다(올림 쪽 토큰은 어차피 지운다).
+ */
+export async function revokeSocialAccounts(ctx: Ctx, accounts: AccountRow[]): Promise<void> {
+  const removing = new Set(accounts.map((account) => account.id))
+  const groups = new Map<string, { account: AccountRow; token: string }>()
+  for (const account of accounts) {
+    if (account.mode !== 'live' || !socialProvider(account.network)?.revoke) continue
+    const token = ctx.secrets.decryptJson<Record<string, string>>(account.credentials)?.token
+    if (!token) continue
+    // 채널 번호를 모르는 계정은 다른 계정과 묶지 않는다.
+    groups.set(account.external_id ? `${account.network}:${account.external_id}` : `id:${account.id}`, { account, token })
+  }
+  for (const { account, token } of groups.values()) {
+    const provider = socialProvider(account.network)!
+    if (account.external_id) {
+      const others = ctx.db.all<{ id: number }>(
+        "SELECT id FROM accounts WHERE network = ? AND external_id = ? AND mode = 'live'", account.network, account.external_id,
+      )
+      if (others.some(({ id }) => !removing.has(id))) continue
+    }
+    try {
+      await provider.revoke!(token)
+    } catch {
+      // 이미 끝났거나 취소된 토큰이면 실패할 수 있다. 올림 쪽 토큰은 어차피 지운다.
+    }
+  }
 }
 
 /** 화면에 보일 이름(예: 'Threads') */
