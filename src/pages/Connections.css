@@ -66,6 +66,8 @@
 }
 
 .cn-actions {
+  /* 직접 게시 계정은 가운데 숫자 칸이 없어도 버튼은 늘 오른쪽 끝에 둔다. */
+  grid-column: 3;
   display: flex;
   align-items: center;
   justify-content: flex-end;
@@ -131,6 +133,7 @@
   }
 
   .cn-actions {
+    grid-column: auto;
     justify-content: flex-start;
   }
 }

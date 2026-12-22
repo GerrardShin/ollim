@@ -212,3 +212,12 @@
   margin-top: 3px;
 }
 
+
+.auth-links {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px 16px;
+  margin: 16px 0 0;
+  font-size: 14px;
+}

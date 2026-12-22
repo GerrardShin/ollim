@@ -330,7 +330,7 @@ export function brandOverviewCore(ctx: Ctx, brandId: number, range: Range, accou
   const brand = getBrand(ctx, brandId)
   const tz = brand.timezone
   const previous = previousRange(range.from, range.to)
-  // 직접 게시 계정(네이버 블로그)은 지표가 없어 개요·합계에서 뺀다.
+  // 직접 게시 계정은 지표가 없어 개요·합계에서 뺀다.
   const accounts = metricAccounts(ctx, brandId).filter((a) => !accountIds || accountIds.includes(a.id))
   const [start, end] = rangeBounds(range, tz)
   const allPosts: PostRow[] = []
@@ -466,7 +466,7 @@ function comparisonRow(
 export function competitorComparison(ctx: Ctx, brandId: number, network: Network | null, range: Range): CompetitorComparison {
   const brand = getBrand(ctx, brandId)
   const tz = brand.timezone
-  // 직접 게시 계정(네이버 블로그)은 공개 지표가 없어 비교 대상에서 뺀다.
+  // 직접 게시 계정은 공개 지표가 없어 비교 대상에서 뺀다.
   const accounts = metricAccounts(ctx, brandId)
   const competitors = ctx.db.all<CompetitorRow>('SELECT * FROM competitors WHERE brand_id = ? ORDER BY id', brandId)
   const networks = COMPETITOR_NETWORK_IDS.filter((n) => accounts.some((a) => a.network === n) || competitors.some((c) => c.network === n))

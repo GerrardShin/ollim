@@ -52,15 +52,20 @@ export function createSession(db: Db, userId: number, mustChange = false): strin
 /** 로그인 쿠키의 사용자. 관리자가 이용을 멈춘 계정이면 null(로그인하지 않은 것으로 본다) */
 export function sessionUser(db: Db, token: string | undefined): Me | null {
   if (!token) return null
-  const row = db.get<Omit<Me, 'has_password' | 'must_change_password'> & { has_password: number; must_change: number }>(
-    `SELECT u.id, u.name, u.email, u.role, u.pw_hash != '' AS has_password, u.google_email, s.must_change
+  const row = db.get<Omit<Me, 'has_password' | 'must_change_password' | 'needs_terms'> & { has_password: number; must_change: number; terms_version: string | null }>(
+    `SELECT u.id, u.name, u.email, u.role, u.pw_hash != '' AS has_password, u.google_email, u.terms_version, s.must_change
      FROM sessions s JOIN users u ON u.id = s.user_id
      WHERE s.token_hash = ? AND s.expires_at > ? AND u.disabled_at IS NULL`,
     sha256(token), Date.now(),
   )
   if (!row) return null
-  const { must_change, ...me } = row
-  return { ...me, has_password: row.has_password === 1, must_change_password: must_change === 1 }
+  const { must_change, terms_version, ...me } = row
+  return {
+    ...me,
+    has_password: row.has_password === 1,
+    must_change_password: must_change === 1,
+    needs_terms: row.role === 'member' && !terms_version,
+  }
 }
 
 /** 로그인 시각을 남긴다(관리자의 사용자 목록에 보인다) */

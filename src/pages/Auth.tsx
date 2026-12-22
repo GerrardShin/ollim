@@ -133,9 +133,11 @@ export function Login({ state }: { state: AppState }) {
         </>
       )}
       {state.signup.open && (
-        <a className="auth-link" href="/privacy" target="_blank" rel="noopener noreferrer">
-          개인정보처리방침
-        </a>
+        <p className="auth-links">
+          <a href="/guide">사용 방법</a>
+          <a href="/terms">이용약관</a>
+          <a href="/privacy">개인정보처리방침</a>
+        </p>
       )}
     </AuthCard>
   )
@@ -145,6 +147,7 @@ export function Login({ state }: { state: AppState }) {
 export function SignUp({ state }: { state: AppState }) {
   const pending = state.pending_signup!
   const [name, setName] = useState(pending.name)
+  const [agreeTerms, setAgreeTerms] = useState(false)
   const [agreePrivacy, setAgreePrivacy] = useState(false)
   const [agreeAge, setAgreeAge] = useState(false)
   const { busy, error, setError, run } = useSubmit()
@@ -152,8 +155,8 @@ export function SignUp({ state }: { state: AppState }) {
   const submit = (event: FormEvent) => {
     event.preventDefault()
     if (!name.trim()) return setError('이름을 적어 주세요.')
-    if (!agreePrivacy || !agreeAge) return setError('필수 항목에 모두 동의해야 가입할 수 있습니다.')
-    void run(() => request('POST', '/signup', { name: name.trim(), agree_privacy: true, agree_age: true }), '가입하지 못했습니다.')
+    if (!agreeTerms || !agreePrivacy || !agreeAge) return setError('필수 항목에 모두 동의해야 가입할 수 있습니다.')
+    void run(() => request('POST', '/signup', { name: name.trim(), agree_terms: true, agree_privacy: true, agree_age: true }), '가입하지 못했습니다.')
   }
 
   return (
@@ -197,6 +200,16 @@ export function SignUp({ state }: { state: AppState }) {
           </p>
         </div>
         <label className="check signup-check">
+          <input type="checkbox" checked={agreeTerms} onChange={(event) => setAgreeTerms(event.target.checked)} />
+          <span>
+            <strong>[필수]</strong>{' '}
+            <a href="/terms" target="_blank" rel="noopener noreferrer">
+              이용약관
+            </a>
+            에 동의합니다.
+          </span>
+        </label>
+        <label className="check signup-check">
           <input type="checkbox" checked={agreePrivacy} onChange={(event) => setAgreePrivacy(event.target.checked)} />
           <span>
             <strong>[필수]</strong> 개인정보 수집·이용에 동의합니다.
@@ -209,8 +222,48 @@ export function SignUp({ state }: { state: AppState }) {
           </span>
         </label>
         {error && <p className="field-error auth-error" role="alert">{error}</p>}
-        <button className="btn btn-primary auth-submit" disabled={busy || !agreePrivacy || !agreeAge}>
+        <button className="btn btn-primary auth-submit" disabled={busy || !agreeTerms || !agreePrivacy || !agreeAge}>
           <UserPlus size={16} /> {busy ? '가입하는 중…' : '동의하고 가입하기'}
+        </button>
+      </form>
+    </AuthCard>
+  )
+}
+
+/** 이용약관이 생기기 전에 가입한 사람이 처음 들어왔을 때 약관 동의를 받는 화면 */
+export function AgreeTerms({ state }: { state: AppState }) {
+  const [agree, setAgree] = useState(false)
+  const { busy, error, run } = useSubmit()
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault()
+    void run(() => request('POST', '/me/terms'), '저장하지 못했습니다.')
+  }
+
+  return (
+    <AuthCard
+      title="이용약관이 생겼습니다"
+      sub={`${state.user?.name}님, 계속 쓰시려면 약관을 읽고 동의해 주세요. 동의하지 않으려면 로그아웃하거나 운영자에게 탈퇴를 요청할 수 있습니다.`}
+      foot={
+        <button type="button" className="btn btn-ghost btn-sm" onClick={() => void request('POST', '/logout').finally(() => window.location.assign('/'))}>
+          <LogOut size={14} /> 로그아웃
+        </button>
+      }
+    >
+      <form className="auth-form" onSubmit={submit}>
+        <label className="check signup-check">
+          <input type="checkbox" checked={agree} onChange={(event) => setAgree(event.target.checked)} />
+          <span>
+            <strong>[필수]</strong>{' '}
+            <a href="/terms" target="_blank" rel="noopener noreferrer">
+              이용약관
+            </a>
+            에 동의합니다.
+          </span>
+        </label>
+        {error && <p className="field-error auth-error" role="alert">{error}</p>}
+        <button className="btn btn-primary auth-submit" disabled={busy || !agree}>
+          {busy ? '저장하는 중…' : '동의하고 계속하기'}
         </button>
       </form>
     </AuthCard>

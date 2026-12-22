@@ -5,7 +5,7 @@ import { ConnectorError } from './connectors/types.ts'
 import type { PostSnapshot, ProfileSnapshot } from './connectors/types.ts'
 import { AppError, getAccount, getBrand, getCompetitor, isHttpUrl, logActivity, toAccountSummary, toCompetitor } from './domain.ts'
 import type { AccountRow, CompetitorRow, Ctx } from './domain.ts'
-import { NETWORKS, isManualNetwork, isNetwork, normalizeHandle, normalizeNaverBlogId } from './networks.ts'
+import { NETWORKS, canPublishManually, isManualNetwork, isNetwork, normalizeHandle, normalizeManualHandle } from './networks.ts'
 import type { Network } from './networks.ts'
 import { refreshPostStatus } from './planner.ts'
 import { seeded } from './random.ts'
@@ -33,28 +33,34 @@ export async function addAccount(ctx: Ctx, brandId: number, input: AccountInput,
   const now = Date.now()
   let id: number
 
-  // 직접 게시 네트워크(네이버 블로그)는 실제 모드·체험 모드 모두 같은 방식(manual)으로만 추가한다.
-  if (isManualNetwork(network) !== (input.mode === 'manual')) {
-    throw new AppError(400, isManualNetwork(network)
-      ? `${info.label}은 공식 글쓰기 API가 없어 직접 게시 방식(mode: manual)으로만 추가할 수 있습니다.`
-      : `직접 게시 방식(manual)은 ${info.label}에 쓸 수 없습니다.`)
+  // 네이버 블로그처럼 공식 글쓰기 API가 없는 네트워크는 실제 모드·체험 모드 모두 직접 게시(manual)로만 추가한다.
+  if (isManualNetwork(network) && input.mode !== 'manual') {
+    throw new AppError(400, `${info.label}은 공식 글쓰기 API가 없어 직접 게시 방식(mode: manual)으로만 추가할 수 있습니다.`)
+  }
+  if (input.mode === 'manual' && !canPublishManually(network)) {
+    throw new AppError(400, `직접 게시 방식(manual)은 ${info.label}에 쓸 수 없습니다. 자동 게시로 연결해 주세요.`)
   }
 
   if (input.mode === 'manual') {
-    // 비밀번호 같은 자격 증명은 받지도, 저장하지도 않는다(올림은 네이버에 접속하지 않는다).
+    const blog = network === 'naver_blog'
+    // 비밀번호 같은 자격 증명은 받지도, 저장하지도 않는다(직접 게시에서는 올림이 그 네트워크에 접속하지 않는다).
     if (input.credentials && Object.keys(input.credentials).length > 0) {
-      throw new AppError(400, `${info.label}은 비밀번호 같은 로그인 정보를 받지 않습니다. 블로그 아이디만 넣어 주세요.`)
+      throw new AppError(400, `직접 게시는 비밀번호 같은 로그인 정보를 받지 않습니다. ${blog ? '블로그 아이디' : `${info.label} 아이디`}만 넣어 주세요.`)
     }
-    const blogId = normalizeNaverBlogId(input.handle ?? '')
-    if (!blogId) throw new AppError(400, '블로그 아이디는 blog.naver.com/ 뒤의 글자(영문·숫자·_·-)만 넣어 주세요.')
-    if (ctx.db.get('SELECT 1 FROM accounts WHERE brand_id = ? AND network = ? AND handle = ?', brandId, network, blogId)) {
-      throw new AppError(409, `이미 추가된 블로그입니다: ${blogId}`)
+    const handle = normalizeManualHandle(network, input.handle ?? '')
+    if (!handle) {
+      throw new AppError(400, blog
+        ? '블로그 아이디는 blog.naver.com/ 뒤의 글자(영문·숫자·_·-)만 넣어 주세요.'
+        : `${info.label} 아이디를 확인해 주세요. 프로필 주소를 그대로 붙여넣어도 됩니다.`)
+    }
+    if (ctx.db.get('SELECT 1 FROM accounts WHERE brand_id = ? AND network = ? AND handle = ?', brandId, network, handle)) {
+      throw new AppError(409, `이미 추가된 ${blog ? '블로그' : '계정'}입니다: ${handle}`)
     }
     id = ctx.db.run(
       "INSERT INTO accounts (brand_id, network, mode, handle, display_name, created_at) VALUES (?, ?, 'manual', ?, ?, ?)",
-      brandId, network, blogId, (input.display_name ?? '').trim().slice(0, 60) || brand.name, now,
+      brandId, network, handle, (input.display_name ?? '').trim().slice(0, 60) || brand.name, now,
     ).lastId
-    logActivity(ctx, actor, '직접 게시 계정 추가', `${info.label} ${blogId}`, brandId)
+    logActivity(ctx, actor, '직접 게시 계정 추가', `${info.label} ${handle}`, brandId)
     return toAccountSummary(getAccount(ctx, id))
   }
 
@@ -102,8 +108,8 @@ export async function addAccount(ctx: Ctx, brandId: number, input: AccountInput,
 /** 실제 계정의 프로필·게시물·알림을 가져와 저장하고, 데모 계정은 빠진 날짜를 채운다. */
 export async function syncAccount(ctx: Ctx, accountId: number, now = Date.now()): Promise<AccountSummary> {
   const account = getAccount(ctx, accountId)
-  // 직접 게시 계정은 공식 API가 없어 지표를 가져오지 않는다. 계정 상태는 건드리지 않는다(오류로 만들지 않는다).
-  if (account.mode === 'manual') throw new AppError(400, `${NETWORKS[account.network].label}은 공식 API가 없어 지표 동기화를 제공하지 않습니다.`)
+  // 직접 게시 계정은 올림이 그 네트워크에 접속하지 않아 지표를 가져오지 않는다. 계정 상태는 건드리지 않는다(오류로 만들지 않는다).
+  if (account.mode === 'manual') throw new AppError(400, `${NETWORKS[account.network].label} 직접 게시 계정은 지표 동기화를 제공하지 않습니다.`)
   if (account.status === 'paused') throw new AppError(409, '일시정지된 계정은 동기화하지 않습니다. 먼저 다시 켜 주세요.')
   if (account.mode === 'demo') {
     advanceDemoAccount(ctx, account, now)

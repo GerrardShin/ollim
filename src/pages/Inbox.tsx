@@ -113,16 +113,19 @@ export function InboxPage() {
   const allChecked = items.length > 0 && items.every((item) => checked.includes(item.id))
 
   if (metricAccounts(brand).length === 0) {
+    const manualOnly = brand.accounts.length > 0
     return (
       <>
         <PageHead title="인박스" sub="연결한 계정에 달린 댓글·멘션·메시지를 한곳에서 확인하고 답장합니다." />
         <div className="card">
           <Empty
             icon={<Plug size={22} />}
-            title="연결된 계정이 없습니다"
-            action={<Link className="btn btn-primary" to="/connections">계정 연결하기</Link>}
+            title={manualOnly ? '댓글을 모을 계정이 없습니다' : '연결된 계정이 없습니다'}
+            action={<Link className="btn btn-primary" to="/connections">{manualOnly ? '계정 연결 보기' : '계정 연결하기'}</Link>}
           >
-            계정을 연결하면 댓글과 멘션이 이곳에 모입니다.
+            {manualOnly
+              ? '직접 게시 계정은 올림이 그 SNS에 접속하지 않아 댓글과 멘션을 가져오지 못합니다. 지금은 Bluesky를 자동 게시로 연결하면 볼 수 있습니다.'
+              : '계정을 연결하면 댓글과 멘션이 이곳에 모입니다.'}
           </Empty>
         </div>
       </>

@@ -13,7 +13,7 @@ import type { PublishResult } from './connectors/types.ts'
 import { AppError, canSeeBrand, excerpt, getAccount, getBrand, isHttpUrl, logActivity, parseJson } from './domain.ts'
 import type { AccountRow, Ctx } from './domain.ts'
 import { canUseMedia, isLocalMediaUrl, loadForPublish, mediaSize, mimeOfMedia } from './media.ts'
-import { NETWORKS, composedText, countChars, isManualNetwork, isNaverBlogPostUrl, splitTitleBody } from './networks.ts'
+import { NETWORKS, composedText, countChars, isManualNetwork, isManualPostUrl, splitTitleBody } from './networks.ts'
 import type { Network } from './networks.ts'
 import { demoPublish } from './simulate.ts'
 import { MINUTE, addDays, startOfDay, toZonedIso } from './time.ts'
@@ -399,7 +399,7 @@ export async function publishNow(ctx: Ctx, id: number, actor: string): Promise<P
   if (post.targets.length === 0) throw new AppError(400, '게시할 계정이 없습니다. 계정을 먼저 골라 주세요.')
   // 직접 게시 대기(manual) 계정은 이미 넘겨진 상태라 다시 올리지 않는다. 남은 계정이 그것뿐이면 할 일이 없다.
   const remaining = post.targets.filter((t) => t.status !== 'published' && t.status !== 'manual')
-  if (remaining.length === 0) throw new AppError(409, '직접 게시를 기다리는 계정만 남았습니다. 네이버에 발행한 뒤 게시 완료를 눌러 주세요.')
+  if (remaining.length === 0) throw new AppError(409, '직접 게시를 기다리는 계정만 남았습니다. 직접 올린 뒤 게시 완료를 눌러 주세요.')
   const issues = await validatePlanned(ctx, post.brand_id, {
     text: post.text, media: post.media, link: post.link, status: 'draft', scheduled_at: null,
     account_ids: remaining.map((t) => t.account_id),
@@ -461,7 +461,7 @@ async function publishClaimed(ctx: Ctx, targetId: number, now: number, actor: st
   try {
     if (account.status === 'paused') throw new ConnectorError('계정이 일시정지 상태라 게시하지 않았습니다.')
     if (account.mode === 'manual') {
-      // 직접 게시(네이버 블로그): 공식 글쓰기 API가 없어 어디에도 접속하지 않는다.
+      // 직접 게시: 어디에도 접속하지 않는다.
       // 사용자가 복사 화면에서 붙여넣고 발행한 뒤 '게시 완료'를 누를 때까지 기다린다.
       updateIfMine(ctx, targetId, "UPDATE post_targets SET status = 'manual', error = '', next_attempt_at = NULL")
       refreshPostStatus(ctx, post.id)
@@ -553,7 +553,7 @@ export function refreshPostStatus(ctx: Ctx, postId: number, actor = '예약 게�
   }
 }
 
-// ───────────── 직접 게시(네이버 블로그) ─────────────
+// ───────────── 직접 게시 ─────────────
 
 function manualTarget(ctx: Ctx, targetId: number): TargetDbRow & { mode: string } {
   const target = ctx.db.get<TargetDbRow & { mode: string; post_brand: number }>(
@@ -563,21 +563,24 @@ function manualTarget(ctx: Ctx, targetId: number): TargetDbRow & { mode: string 
   )
   // 상태를 바꾸기 전에 주인부터 확인한다(다른 사용자의 대상은 없는 것으로 답한다).
   if (!target || !canSeeBrand(ctx, target.post_brand)) throw new AppError(404, `게시 대상(${targetId})을 찾을 수 없습니다.`)
-  if (target.mode !== 'manual') throw new AppError(400, '직접 게시 계정(네이버 블로그)의 대상만 직접 게시 완료로 표시할 수 있습니다.')
   return target
 }
 
 /**
- * 사용자가 네이버에 직접 발행한 뒤 '게시 완료'를 누르면 부른다. 올림은 네이버에 접속해 확인하지 않고
- * 사용자의 표시를 그대로 기록한다. url은 선택이며, 있으면 네이버 블로그 주소여야 한다.
+ * 사용자가 직접 올린 뒤 '게시 완료'를 누르면 부른다. 올림은 그 네트워크에 접속해 확인하지 않고
+ * 사용자의 표시를 그대로 기록한다. url은 선택이며, 있으면 그 네트워크의 주소여야 한다.
+ * 기다리는 사이 계정을 자동 게시로 바꿨어도, 이미 '직접 게시 대기'인 대상은 사용자가 마무리할 수 있다.
  */
 export function markManualDone(ctx: Ctx, targetId: number, rawUrl: string | undefined, actor: string): PlannedPost {
   const target = manualTarget(ctx, targetId)
+  if (target.mode !== 'manual' && target.status !== 'manual') throw new AppError(400, '직접 게시 계정의 대상만 직접 게시 완료로 표시할 수 있습니다.')
   if (target.status === 'published') throw new AppError(409, '이미 게시 완료로 표시한 계정입니다.')
   if (target.status !== 'manual') throw new AppError(409, '직접 게시를 기다리는 계정이 아닙니다. 먼저 게시하거나 예약 시각이 되기를 기다려 주세요.')
   const url = (rawUrl ?? '').trim()
-  if (url && (url.length > 2000 || !isNaverBlogPostUrl(url))) {
-    throw new AppError(400, '게시 주소는 https://blog.naver.com/ 또는 https://m.blog.naver.com/ 으로 시작해야 합니다.')
+  if (url && (url.length > 2000 || !isManualPostUrl(target.network, url))) {
+    throw new AppError(400, target.network === 'naver_blog'
+      ? '게시 주소는 https://blog.naver.com/ 또는 https://m.blog.naver.com/ 으로 시작해야 합니다.'
+      : `게시 주소는 https로 시작하는 ${NETWORKS[target.network].label} 주소여야 합니다.`)
   }
   const now = Date.now()
   const changed = ctx.db.run(
@@ -594,6 +597,7 @@ export function markManualDone(ctx: Ctx, targetId: number, rawUrl: string | unde
 /** 실수로 '게시 완료'를 눌렀을 때 되돌린다. 다시 직접 게시 대기가 된다. */
 export function undoManualDone(ctx: Ctx, targetId: number, actor: string): PlannedPost {
   const target = manualTarget(ctx, targetId)
+  if (target.mode !== 'manual') throw new AppError(400, '직접 게시 계정의 대상만 되돌릴 수 있습니다.')
   if (target.status !== 'published') throw new AppError(409, '게시 완료로 표시된 계정만 되돌릴 수 있습니다.')
   const changed = ctx.db.run("UPDATE post_targets SET status = 'manual', url = '', published_at = NULL WHERE id = ? AND status = 'published'", targetId).changes
   if (!changed) throw new AppError(409, '다른 곳에서 먼저 상태가 바뀌었습니다. 화면을 새로 고쳐 주세요.')

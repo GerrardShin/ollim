@@ -3,13 +3,13 @@
 // 올림이 실제로 다루는 정보(코드 기준)를 그대로 적었다. 운영 방식(백업, 네트워크 제공자 등)이 다르면 운영자가 확인해야 한다.
 // 내용을 크게 바꾸면 PRIVACY_VERSION을 올린다.
 
+import { documentPage, escapeHtml as escape } from './site.ts'
+import type { SiteInfo } from './site.ts'
+
 export const PRIVACY_VERSION = '2026-12-07'
 
-const escape = (text: string) =>
-  text.replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]!)
-
-/** operator: 관리자가 넣은 운영자(개인정보 보호책임자) 이름과 문의 이메일 */
-export function privacyHtml(operator: { name: string; email: string }): string {
+export function privacyHtml(site: SiteInfo): string {
+  const { operator } = site
   const name = escape(operator.name || '(운영자가 아직 정하지 않았습니다)')
   const email = operator.email ? `<a href="mailto:${escape(operator.email)}">${escape(operator.email)}</a>` : '(운영자가 아직 정하지 않았습니다)'
   const sections: [string, string][] = [
@@ -19,7 +19,7 @@ export function privacyHtml(operator: { name: string; email: string }): string {
         <li><b>가입·로그인</b>: Google 계정의 이메일 주소, 이름, Google 계정 고유 번호. 비밀번호를 따로 만들면 비밀번호를 되돌릴 수 없게 바꾼 값(해시)만 둡니다.</li>
         <li><b>이용자가 넣는 정보</b>: 브랜드 이름·소개·글쓰기 안내, 연결한 소셜 계정의 아이디와 로그인 정보(토큰 또는 앱 비밀번호, 암호화), 쓰거나 예약한 글과 사진·영상, 스마트 링크 페이지 내용, 리포트, 비교하려고 넣은 공개 계정 아이디, AI API 키(암호화), MCP에 쓰는 올림 API 키(해시).</li>
         <li><b>연결한 소셜 계정에서 가져오는 정보</b>: 프로필(이름·사진·팔로워 수), 게시물과 반응 지표, 댓글·멘션·메시지. 댓글·메시지에는 그것을 쓴 다른 사람의 공개 아이디·이름·프로필 사진과 내용이 들어 있습니다.</li>
-        <li><b>이용하면서 생기는 정보</b>: 마지막 로그인 시각, 활동 기록(예: 글 예약, 계정 연결), 로그인 상태를 지키는 쿠키, 비밀번호 찾기를 요청한 곳의 IP 주소.</li>
+        <li><b>이용하면서 생기는 정보</b>: 이용약관과 이 방침에 동의한 때, 마지막 로그인 시각, 활동 기록(예: 글 예약, 계정 연결), 로그인 상태를 지키는 쿠키, 비밀번호 찾기를 요청한 곳의 IP 주소.</li>
         <li><b>스마트 링크 방문 통계</b>: 날짜별 조회·클릭 수만 셉니다. 방문한 사람을 알아볼 수 있는 정보는 저장하지 않습니다.</li>
       </ul>`],
     ['2. 처리하는 목적', `
@@ -67,35 +67,10 @@ export function privacyHtml(operator: { name: string; email: string }): string {
     ['10. 시행일과 바뀔 때', `
       <p>이 방침은 ${PRIVACY_VERSION}부터 적용합니다. 내용을 바꾸면 이 페이지에 알리고, 중요한 내용이 바뀌면 다시 동의를 받습니다.</p>`],
   ]
-  return `<!doctype html>
-<html lang="ko">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>개인정보처리방침 · 올림</title>
-<style>
-  :root { color-scheme: light dark; }
-  body { margin: 0; font-family: Pretendard, -apple-system, 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif; line-height: 1.75; background: #f6f6f8; color: #1b1b1f; }
-  main { max-width: 760px; margin: 0 auto; padding: 40px 20px 80px; }
-  h1 { font-size: 26px; margin: 0 0 6px; }
-  h2 { font-size: 18px; margin: 32px 0 8px; }
-  .meta { color: #6b6b76; font-size: 14px; margin: 0 0 24px; }
-  ul { padding-left: 20px; }
-  li { margin: 6px 0; }
-  a { color: #4b3bcf; }
-  @media (prefers-color-scheme: dark) {
-    body { background: #141416; color: #ececf1; }
-    .meta { color: #a1a1ab; }
-    a { color: #a99cff; }
-  }
-</style>
-</head>
-<body>
-<main>
-<h1>개인정보처리방침</h1>
-<p class="meta">올림 · 시행일 ${PRIVACY_VERSION} · 운영자 ${name}</p>
-${sections.map(([title, body]) => `<section><h2>${title}</h2>${body}</section>`).join('\n')}
-</main>
-</body>
-</html>`
+  return documentPage(site, {
+    title: '개인정보처리방침',
+    path: '/privacy',
+    meta: `시행일 ${PRIVACY_VERSION} · 운영자 ${name}`,
+    body: sections.map(([title, body]) => `<section><h2>${title}</h2>${body}</section>`).join('\n'),
+  })
 }

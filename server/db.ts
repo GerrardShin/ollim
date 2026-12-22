@@ -26,6 +26,9 @@ CREATE TABLE IF NOT EXISTS users (
   -- 가입할 때 동의한 개인정보처리방침 판과 그때(만 14세 이상 확인도 함께 받는다)
   privacy_version TEXT,
   privacy_agreed_at INTEGER,
+  -- 동의한 이용약관 판과 그때
+  terms_version TEXT,
+  terms_agreed_at INTEGER,
   last_login_at INTEGER
 );
 
@@ -357,6 +360,7 @@ export class Db {
     // 실제 계정의 로그인 방식(Bluesky 로그인 등)과 유지 기한
     this.addColumns('accounts', [['auth', "TEXT NOT NULL DEFAULT ''"], ['auth_expires_at', 'INTEGER']])
     this.migrateTenancy()
+    this.addColumns('users', [['terms_version', 'TEXT'], ['terms_agreed_at', 'INTEGER']])
   }
 
   /** 없는 열만 더한다. 웹 서버와 MCP(stdio)가 동시에 열면 다른 쪽이 먼저 더했을 수 있다. */

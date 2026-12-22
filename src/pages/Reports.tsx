@@ -53,11 +53,13 @@ export function ReportsPage() {
                   <Plus size={16} /> 첫 리포트 만들기
                 </button>
               ) : (
-                <Link className="btn" to="/connections">계정부터 연결하기</Link>
+                <Link className="btn" to="/connections">{brand.accounts.length > 0 ? '계정 연결 보기' : '계정부터 연결하기'}</Link>
               )
             }
           >
-            팔로워·참여·상위 게시물을 기간별로 묶어 문서로 남겨 보세요.
+            {metricAccounts(brand).length === 0 && brand.accounts.length > 0
+              ? '직접 게시 계정은 숫자를 모으지 않아 리포트를 만들 수 없습니다. 자동 게시로 연결한 계정이 있으면 만들 수 있습니다.'
+              : '팔로워·참여·상위 게시물을 기간별로 묶어 문서로 남겨 보세요.'}
           </Empty>
         </section>
       ) : (

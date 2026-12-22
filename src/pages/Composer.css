@@ -322,6 +322,38 @@
   vertical-align: top;
 }
 
+/* 휴대폰에서는 표 대신 계정마다 한 덩이로 쌓는다: 계정과 상태를 한 줄에, 결과는 그 아래에. */
+@media (max-width: 640px) {
+  .cp-results,
+  .cp-results tbody {
+    display: block;
+  }
+
+  .cp-results thead,
+  .cp-results td.num {
+    display: none;
+  }
+
+  .cp-results tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px 10px;
+    padding: 12px 0;
+    border-top: 1px solid var(--border);
+  }
+
+  .cp-results tbody tr td {
+    display: block;
+    padding: 0;
+    border: 0;
+    background: none;
+  }
+
+  .cp-results td:nth-child(3) {
+    grid-column: 1 / -1;
+  }
+}
+
 /* ───── 네이버 블로그 제목 안내(작성기) ───── */
 
 .cp-blog-hint {
@@ -461,4 +493,19 @@
   min-height: 1em;
   margin: 0;
   color: var(--good-text);
+}
+
+@media (max-width: 640px) {
+  .cp-manual {
+    padding: 14px;
+  }
+
+  .cp-manual-done {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .cp-manual-done .field {
+    flex: none;
+  }
 }

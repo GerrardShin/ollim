@@ -93,7 +93,7 @@ async function deliver(ctx: Ctx, email: string, meta: { ip?: string }): Promise<
         '- 이 비밀번호로 로그인하면 바로 새 비밀번호를 정하게 됩니다.',
         '- 지금 쓰던 비밀번호는 임시 비밀번호로 로그인하기 전까지 그대로입니다.',
         '',
-        `로그인: ${ctx.baseUrl}`,
+        `로그인: ${ctx.baseUrl}/login`,
         '',
         '요청한 적이 없다면 이 메일은 지워도 됩니다. 비밀번호는 바뀌지 않습니다.',
         `요청 시각: ${new Date(now).toLocaleString('ko-KR')}${where}`,

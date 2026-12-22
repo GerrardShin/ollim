@@ -31,7 +31,7 @@ function SignupCard() {
           <h3 className="card-title row">
             <Users size={17} /> 가입 설정
           </h3>
-          <p className="card-sub">처음 보는 Google 계정이 개인정보처리방침과 만 14세 이상에 동의하고 가입합니다. 가입한 사람은 자기 브랜드만 만들고 봅니다.</p>
+          <p className="card-sub">처음 보는 Google 계정이 이용약관, 개인정보처리방침, 만 14세 이상에 동의하고 가입합니다. 가입을 받는 동안 첫 주소에는 소개 페이지가 보입니다. 가입한 사람은 자기 브랜드만 만들고 봅니다.</p>
         </div>
         {data &&
           (data.active ? (
@@ -129,7 +129,10 @@ function SignupForm({ settings }: { settings: SignupSettings }) {
         </Field>
       </div>
       <p className="mail-guide">
-        개인정보처리방침은 올림이 실제로 다루는 정보를 바탕으로 만든 문서입니다. 백업이나 네트워크 제공자처럼 운영 방식에 따라 다른 부분이 있는지 확인해 주세요.{' '}
+        이용약관과 개인정보처리방침은 올림의 실제 동작을 바탕으로 만든 기본 문서입니다. 백업이나 네트워크 제공자, 요금처럼 운영 방식에 따라 다른 부분이 있는지 확인해 주세요.{' '}
+        <a href="/terms" target="_blank" rel="noopener noreferrer">
+          이용약관 보기 <ExternalLink size={12} />
+        </a>{' '}
         <a href="/privacy" target="_blank" rel="noopener noreferrer">
           개인정보처리방침 보기 <ExternalLink size={12} />
         </a>

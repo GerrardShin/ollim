@@ -38,50 +38,56 @@ See the [changelog (CHANGELOG.md, Korean)](CHANGELOG.md) for what changed in eac
 | Inbox | Comments, mentions and messages from every account in one list; flags questions and negative replies; read / archive; AI reply drafts; reply |
 | Smart link | Edit and preview a link-in-bio page (`/l/<slug>`); views, clicks and click-through rate |
 | Reports | Create period reports with frozen numbers; print or save as PDF; AI summary |
-| Connections | 10 networks (Instagram, Facebook, Threads, X, LinkedIn, TikTok, YouTube, Bluesky, Pinterest, Naver Blog) |
+| Connections | 10 networks (Instagram, Facebook, Threads, X, LinkedIn, TikTok, YouTube, Bluesky, Pinterest, Naver Blog). Sign in for automatic publishing, or enter only a handle for manual publishing |
 | AI · MCP | Pick the in-app AI (Claude or Grok) and its model, AI API keys, MCP setup guide, issue and revoke API keys, recent activity log |
 
 Every chart has a "view as table" option. Dark mode and phone screens are supported.
 
 ### Network status
 
-| Network | Now | Needed for a live connection |
+An account is connected in one of two ways.
+
+- **Automatic publishing** (live): the user signs in to the network once, and Ollim posts at the scheduled time.
+- **[Manual publishing](#manual-publishing)**: the user enters only a handle. At the scheduled time Ollim hands over the text and files and the user posts them. It needs no developer app, so every network except Bluesky works this way from the start.
+
+| Network | Automatic publishing | What it needs |
 |---|---|---|
-| **Bluesky** | **Live**: posting (text and up to 4 photos), follower and post metrics, comment and mention inbox, replies, public-account competitor analysis | Bluesky sign-in (OAuth, recommended) or handle + app password |
-| **Threads** | **Live** once an admin registers a Meta app: posting (text, photos, videos, carousels up to 10), follower and post metrics (views, likes, replies, reposts) | Threads sign-in (OAuth) with a Meta developer app, and Ollim on a public `https://` address |
-| **Instagram** | **Live** once an admin registers an Instagram app: posting (JPEG photos, reels, carousels up to 10; a photo or video is required), follower and post metrics (views, reach, likes, comments, saves, shares) | Instagram sign-in with a Meta developer app, a professional (business or creator) account, and Ollim on a public `https://` address |
-| **Facebook Pages** | **Live** once an admin registers a Meta app: posting to Pages you manage (text, links with preview, photos and albums), reactions, comments and shares | Facebook sign-in with a Meta developer app, and Ollim on a public `https://` address. Personal profiles cannot be posted to |
-| **LinkedIn** | **Live** once an admin registers a LinkedIn app: posting to your personal profile (text, links, up to 20 photos). No metrics | LinkedIn sign-in with a LinkedIn developer app (Share on LinkedIn). Sign in again every 60 days |
-| X | Demo account | Paid X API plan (Basic or higher) |
-| **YouTube** | **Live** once an admin registers a Google OAuth client: video upload (first line = title), channel and video metrics | Google Cloud project with YouTube Data API v3. Public uploads no longer need an audit; a consent screen left in Testing signs out every 7 days |
-| **TikTok** | **Live** once an admin registers a TikTok app: video posting, account and video metrics | TikTok developer app (Login Kit, Content Posting API). Before TikTok's audit, posts are private (SELF_ONLY) and the posting account must be private |
-| **Pinterest** | **Live** once an admin registers a Pinterest app: image Pins on an "올림" board, Pin metrics | Pinterest business account and developer app. Trial access works only in the sandbox (prefix the app ID with `sandbox:`); public Pins need Standard access |
-| **Naver Blog** | **Manual publishing**: schedule and organize posts, then copy and publish them yourself | Blog ID only (no password) |
+| **Bluesky** | **Yes**: posting (text and up to 4 photos), follower and post metrics, comment and mention inbox, replies, public-account competitor analysis | Bluesky sign-in (OAuth, recommended) or handle + app password |
+| **Threads** | **Yes**, once an admin registers a Meta app: posting (text, photos, videos, carousels up to 10), follower and post metrics (views, likes, replies, reposts) | Threads sign-in (OAuth) with a Meta developer app, and Ollim on a public `https://` address |
+| **Instagram** | **Yes**, once an admin registers an Instagram app: posting (JPEG photos, reels, carousels up to 10; a photo or video is required), follower and post metrics (views, reach, likes, comments, saves, shares) | Instagram sign-in with a Meta developer app, a professional (business or creator) account, and Ollim on a public `https://` address |
+| **Facebook Pages** | **Yes**, once an admin registers a Meta app: posting to Pages you manage (text, links with preview, photos and albums), reactions, comments and shares | Facebook sign-in with a Meta developer app, and Ollim on a public `https://` address. Personal profiles cannot be posted to |
+| **LinkedIn** | **Yes**, once an admin registers a LinkedIn app: posting to your personal profile (text, links, up to 9 photos). No metrics | LinkedIn sign-in with a LinkedIn developer app (Share on LinkedIn). Sign in again every 60 days |
+| X | Not supported. Use manual publishing | Paid X API plan |
+| **YouTube** | **Yes**, once an admin registers a Google OAuth client: video upload (first line = title), channel and video metrics | Google Cloud project with YouTube Data API v3. Public uploads no longer need an audit; a consent screen left in Testing signs out every 7 days |
+| **TikTok** | **Yes**, once an admin registers a TikTok app: video posting, account and video metrics | TikTok developer app (Login Kit, Content Posting API). Before TikTok's audit, posts are private (SELF_ONLY) and the posting account must be private |
+| **Pinterest** | **Yes**, once an admin registers a Pinterest app: image Pins on an "올림" board, Pin metrics | Pinterest business account and developer app. Trial access works only in the sandbox (prefix the app ID with `sandbox:`); public Pins need Standard access |
+| Naver Blog | Not possible. Use manual publishing | Naver has no API for writing posts |
 
 Demo accounts collect simulated metrics every day. Posting to them does not publish anything; it is only recorded in analytics.
 To make another network live, implement `LiveConnector` from `server/connectors/types.ts`, register it in
 `server/connectors/index.ts`, and set that network's `live` to `'available'` in `server/networks.ts`.
 
-#### Naver Blog (manual publishing)
+#### Manual publishing
 
-Naver Blog has no official API for writing posts (Naver ended its blog write API in 2020), and Naver's terms forbid posting
-through automated means. So Ollim **never connects to, signs in to, or types into Naver** — no browser automation, no
-scraping, no unofficial endpoints. It works like the "notification publishing" of Metricool or Buffer:
+Use it for networks whose developer app is not registered or not yet approved, and for X and Naver Blog. Ollim **never
+connects to, signs in to, or types into those networks** — no browser automation, no scraping, no unofficial endpoints.
+It works like the "notification publishing" of Metricool or Buffer.
 
-1. Add the blog on **Connections** with the blog ID only (the part after `blog.naver.com/`). Ollim asks for no password.
-2. Write the post in the planner. **The first line is the title and the rest is the body** (both are required).
-   Photos are not copied, so the planner warns you to add them yourself.
-3. When the scheduled time comes (or you press *Publish now*), the Naver target becomes **Waiting for manual publishing**
-   (`manual`). Other networks in the same post are published as usual.
-4. Open the post in the planner. The copy screen has *Copy title*, *Copy body* (paragraphs, blank lines and hashtags kept),
-   *Copy tags*, download links for the attached photos and a link that opens Naver's editor in a new tab. If the text was
-   written by AI, it reminds you to tick Naver's "AI usage" setting.
-5. Publish on Naver, optionally paste the post address (`https://blog.naver.com/…` or `https://m.blog.naver.com/…`),
-   and press **Mark as published**. You can undo it if you pressed it by mistake.
+1. On **Connections**, pick the network, choose **Manual publishing**, and enter the handle or paste the profile address. Ollim asks for no password.
+2. Write and schedule posts as usual. The network's character limits and media checks still apply.
+3. At the scheduled time (or when you press *Publish now*) the target becomes **Waiting for manual publishing** (`manual`), and the planner shows a notice. Other accounts in the same post are published as usual.
+4. Open the post. On a phone, **Send photos and videos** opens the share sheet with the files and copies the text. On a computer, download the files and copy the text. Threads and X open with the text already filled in.
+5. Post it, optionally paste the post's address, and press **Mark as published**. You can undo it if you pressed it by mistake.
 
-A post with a Naver target still waiting has the status `manual`; if another account failed, `partial` / `failed` wins so
-the retry button stays visible. Naver Blog provides no metrics, inbox or competitor comparison in Ollim, and it is left out
-of analytics, reports and sync. The same flow works in demo mode.
+- When automatic publishing opens for that network, **Switch to automatic publishing** on the account asks for one sign-in. Posts already scheduled carry over. If the user signs in with a different account, nothing changes, so posts cannot go to the wrong place.
+- A post with a target still waiting has the status `manual`; if another account failed, `partial` / `failed` wins so the retry button stays visible.
+- These accounts have no metrics, inbox or competitor comparison, and are left out of analytics, reports and sync.
+- Ollim does not send a reminder when the time comes. Check the planner or the dashboard.
+
+**Naver Blog** has no official API for writing posts (Naver ended its blog write API in 2020), and Naver's terms forbid posting
+through automated means, so it is always manual. Enter the blog ID only (the part after `blog.naver.com/`). **The first line of
+the post is the title and the rest is the body** (both are required). The copy screen has *Copy title*, *Copy body* (paragraphs,
+blank lines and hashtags kept) and *Copy tags*. If the text was written by AI, it reminds you to tick Naver's "AI usage" setting.
 
 ### AI
 
@@ -106,7 +112,7 @@ the model on the **AI · MCP** page.
 20 tools and 3 prompts for AI assistants.
 
 - **Read (11)**: `list_brands`, `get_analytics_overview`, `get_account_analytics`, `list_posts`, `get_best_times`, `get_hashtag_performance`, `compare_competitors`, `list_planned_posts`, `get_inbox`, `get_link_page_stats`, `list_reports`
-- **Write (9)**: `create_post` (draft, schedule or publish now), `update_post`, `publish_post_now`, `mark_manual_published` (mark a Naver Blog target as published, or undo it, after the user published it by hand), `delete_post`, `reply_to_inbox`, `update_inbox_status`, `add_competitor`, `create_report`
+- **Write (9)**: `create_post` (draft, schedule or publish now), `update_post`, `publish_post_now`, `mark_manual_published` (mark a manual-publishing target as published, or undo it, after the user posted it by hand), `delete_post`, `reply_to_inbox`, `update_inbox_status`, `add_competitor`, `create_report`
 - **Prompts**: `weekly_review`, `content_plan` (plan → save drafts), `inbox_triage`
 
 Posts are created as drafts by default. Tool descriptions and server instructions tell the assistant to schedule,
@@ -158,7 +164,9 @@ You can sign in to Ollim with a Google account, alongside email and password.
 Ollim can be shared: people sign up with Google and each person manages their own brands.
 
 - **Roles**: the first account is an **admin**. Admins manage Ollim-wide settings (Google sign-in, sending mail, sign-up) and users. People who sign up are **members**. Both see only their own brands; an admin cannot open anyone else's posts, metrics, inbox or reports.
-- **Sign-up**: in **Settings > Users**, turn on sign-up and enter the operator name and contact email for the privacy policy (`/privacy`). Google sign-in must be set up. A new Google account then goes through a consent page: agreeing to the collection and use of personal information (privacy policy) and confirming they are 14 or older. Ollim stores which policy version they agreed to and when.
+- **Sign-up**: in **Settings > Users**, turn on sign-up and enter the operator name and contact email for the privacy policy (`/privacy`). Google sign-in must be set up. A new Google account then goes through a consent page: agreeing to the terms of service and to the collection and use of personal information (privacy policy), and confirming they are 14 or older. Ollim stores which versions they agreed to and when. Members who joined before the terms existed are asked to agree on their next visit.
+- **Public pages**: while sign-up is open, visitors who are not signed in see an introduction page at `/`. `/guide` explains how to use Ollim, and `/terms` and `/privacy` hold the terms and the privacy policy. They show the networks you have opened, your limits and the operator name, so they follow your settings. App reviews usually ask for pages like these. The terms are a starting draft that matches what Ollim does; read them before opening sign-up and edit `server/terms.ts` if you run it differently (for example, if you charge money).
+- **Automatic publishing for members**: each app card in **Settings > My account** has the switch **Open automatic publishing to all members**. Keep it off until the network approves your app. Until then members are offered manual publishing first, and only accounts you invited as testers can sign in.
 - **Limits**: each member can make a set number of brands (default 3) and upload a set amount of photos and videos (default 500 MB). When the space is full, files no longer used by any post are removed first.
 - **Users list**: admins see name, email, sign-up date, last sign-in, number of brands and storage used. They can pause a member, which signs them out and blocks sign-in, API keys and scheduled posts, or delete one.
 - **Leaving**: members can delete their own account under **Settings > My account**. Their brands with everything in them, uploaded files, API keys and AI keys are removed, and their Bluesky sign-ins are revoked.
@@ -244,7 +252,7 @@ Ollim needs a computer that stays on: it keeps its own database and media and pu
 - If you use Google sign-in, add `https://ollim.example.com/api/auth/google/callback` as a redirect URI.
 - Never expose the demo server (port 4410), because its password is public. Ollim refuses to start demo mode with an outside `PUBLIC_URL`.
 - The site and scheduled posts stop while this PC is off or asleep.
-- For an extra lock you can put Cloudflare Access in front. Leave these paths open: `/l/*` and `/media/*` (smart link pages), `/privacy` (privacy policy), `/mcp` (uses its own API key), `/api/bluesky/oauth/client-metadata.json` and `/api/bluesky/oauth/jwks.json` (read by Bluesky), and `/api/{threads,instagram,facebook}/deauthorize` and `/api/{threads,instagram,facebook}/data-deletion` (called by Meta). Threads, Instagram and Facebook also download attachments from `/media/*`.
+- For an extra lock you can put Cloudflare Access in front. Leave these paths open: `/l/*` and `/media/*` (smart link pages), `/guide`, `/terms`, `/privacy` and `/fonts/*` (public pages), `/mcp` (uses its own API key), `/api/bluesky/oauth/client-metadata.json` and `/api/bluesky/oauth/jwks.json` (read by Bluesky), and `/api/{threads,instagram,facebook}/deauthorize` and `/api/{threads,instagram,facebook}/data-deletion` (called by Meta). Threads, Instagram and Facebook also download attachments from `/media/*`.
 
 ### Security
 
@@ -268,6 +276,7 @@ server/
   planner.ts      saving, checking and scheduled publishing of posts
   sync.ts         account and competitor connection and sync    inbox.ts  inbox
   ai.ts           in-app AI (Claude, Grok)    reports.ts  reports    linkpage.ts  smart link
+  site.ts         introduction and guide pages    terms.ts privacy.ts  terms and privacy policy
   google.ts       Google sign-in    bluesky-oauth.ts  Bluesky sign-in (OAuth)    social-oauth.ts   Threads·Instagram·Facebook·LinkedIn sign-in (OAuth)
   connectors/     live connections (bluesky, threads, instagram, facebook, linkedin, meta = shared Graph API)
   simulate.ts     demo data simulator    demo.ts  demo data
@@ -353,45 +362,53 @@ Stack: Node.js 24 (TypeScript run directly, Hono, built-in `node:sqlite`) · Rea
 | 인박스 | 모든 계정의 댓글·멘션·메시지를 한곳에서, 질문·부정 반응 표시, 읽음·보관, AI 답장 초안, 답장 |
 | 스마트 링크 | 링크 인 바이오 페이지(`/l/주소`) 편집·미리보기, 조회·클릭·클릭률 통계 |
 | 리포트 | 기간 리포트를 만들어 숫자를 고정 저장, 인쇄·PDF 저장, AI 요약 |
-| 계정 연결 | 네트워크 10개(Instagram, Facebook, Threads, X, LinkedIn, TikTok, YouTube, Bluesky, Pinterest, 네이버 블로그) |
+| 계정 연결 | 네트워크 10개(Instagram, Facebook, Threads, X, LinkedIn, TikTok, YouTube, Bluesky, Pinterest, 네이버 블로그). 로그인해서 자동으로 올리거나, 아이디만 적고 직접 올리기 |
 | AI · MCP | 앱 안의 AI(Claude 또는 Grok)와 모델 고르기, AI API 키, MCP 연결 안내, API 키 발급·폐기, 최근 활동 기록 |
 
 모든 차트에는 '표로 보기'가 있고, 다크 모드와 휴대폰 화면을 지원합니다.
 
 ### 소셜 네트워크 연결 현황
 
-| 네트워크 | 지금 | 실제 연결에 필요한 것 |
+계정은 두 가지 방식으로 연결합니다.
+
+- **자동 게시**(실제 연결): 사용자가 그 SNS에 한 번 로그인하면 올림이 예약한 시각에 올립니다.
+- **[직접 게시](#직접-게시)**: 아이디만 적습니다. 예약한 시각이 되면 올림이 글과 파일을 꺼내 주고, 올리는 일은 사용자가 합니다. 개발자 앱이 없어도 돼서, Bluesky를 뺀 모든 네트워크에서 바로 쓸 수 있습니다.
+
+| 네트워크 | 자동 게시 | 필요한 것 |
 |---|---|---|
-| **Bluesky** | **실제 연결**: 게시(글·사진 4장까지), 팔로워·게시물 지표 수집, 댓글·멘션 인박스, 답장, 공개 계정 경쟁사 분석 | Bluesky 로그인(OAuth, 권장) 또는 핸들 + 앱 비밀번호 |
-| **Threads** | 관리자가 Meta 앱을 등록하면 **실제 연결**: 게시(글·사진·동영상·캐러셀 10장까지), 팔로워·게시물 지표(조회·좋아요·답글·리포스트) | Meta 개발자 앱과 Threads 로그인(OAuth), 올림이 `https://` 공개 주소일 것 |
-| **Instagram** | 관리자가 Instagram 앱을 등록하면 **실제 연결**: 게시(JPEG 사진·릴스·캐러셀 10장까지, 사진이나 동영상 필수), 팔로워·게시물 지표(조회·도달·좋아요·댓글·저장·공유) | Meta 개발자 앱과 Instagram 로그인, 프로페셔널(비즈니스·크리에이터) 계정, 올림이 `https://` 공개 주소일 것 |
-| **Facebook 페이지** | 관리자가 Meta 앱을 등록하면 **실제 연결**: 내가 관리하는 페이지에 게시(글·미리보기 링크·사진·앨범), 반응·댓글·공유 수 | Meta 개발자 앱과 Facebook 로그인, 올림이 `https://` 공개 주소일 것. 개인 프로필에는 올릴 수 없음 |
-| **LinkedIn** | 관리자가 LinkedIn 앱을 등록하면 **실제 연결**: 개인 프로필에 게시(글·링크·사진 20장까지). 지표는 없음 | LinkedIn 개발자 앱(Share on LinkedIn)과 LinkedIn 로그인. 60일마다 다시 연결 |
-| X | 데모 계정 | X API 유료 요금제(Basic 이상) |
-| **YouTube** | 관리자가 Google OAuth 클라이언트를 등록하면 **실제 연결**: 동영상 업로드(첫 줄이 제목), 채널·영상 지표 | YouTube Data API v3를 켠 Google Cloud 프로젝트. 공개 업로드에 감사가 더는 필요 없음. 동의 화면이 '테스트'면 7일마다 다시 연결 |
-| **TikTok** | 관리자가 TikTok 앱을 등록하면 **실제 연결**: 동영상 게시, 계정·영상 지표 | TikTok 개발자 앱(Login Kit, Content Posting API). 감사 전에는 나만 보기로 올라가고 올리는 계정도 비공개여야 함 |
-| **Pinterest** | 관리자가 Pinterest 앱을 등록하면 **실제 연결**: '올림' 보드에 이미지 핀, 핀 지표 | Pinterest 비즈니스 계정과 개발자 앱. 체험 접근은 sandbox만(앱 ID 앞에 `sandbox:`), 공개 핀은 Standard 승인 필요 |
-| **네이버 블로그** | **직접 게시**: 글을 예약·정리해 두고, 복사해서 직접 발행 | 블로그 아이디만(비밀번호 없음) |
+| **Bluesky** | **됨**: 게시(글·사진 4장까지), 팔로워·게시물 지표 수집, 댓글·멘션 인박스, 답장, 공개 계정 경쟁사 분석 | Bluesky 로그인(OAuth, 권장) 또는 핸들 + 앱 비밀번호 |
+| **Threads** | 관리자가 Meta 앱을 등록하면 **됨**: 게시(글·사진·동영상·캐러셀 10장까지), 팔로워·게시물 지표(조회·좋아요·답글·리포스트) | Meta 개발자 앱과 Threads 로그인(OAuth), 올림이 `https://` 공개 주소일 것 |
+| **Instagram** | 관리자가 Instagram 앱을 등록하면 **됨**: 게시(JPEG 사진·릴스·캐러셀 10장까지, 사진이나 동영상 필수), 팔로워·게시물 지표(조회·도달·좋아요·댓글·저장·공유) | Meta 개발자 앱과 Instagram 로그인, 프로페셔널(비즈니스·크리에이터) 계정, 올림이 `https://` 공개 주소일 것 |
+| **Facebook 페이지** | 관리자가 Meta 앱을 등록하면 **됨**: 내가 관리하는 페이지에 게시(글·미리보기 링크·사진·앨범), 반응·댓글·공유 수 | Meta 개발자 앱과 Facebook 로그인, 올림이 `https://` 공개 주소일 것. 개인 프로필에는 올릴 수 없음 |
+| **LinkedIn** | 관리자가 LinkedIn 앱을 등록하면 **됨**: 개인 프로필에 게시(글·링크·사진 9장까지). 지표는 없음 | LinkedIn 개발자 앱(Share on LinkedIn)과 LinkedIn 로그인. 60일마다 다시 연결 |
+| X | 지원하지 않음. 직접 게시로 씀 | X API 유료 요금제 |
+| **YouTube** | 관리자가 Google OAuth 클라이언트를 등록하면 **됨**: 동영상 업로드(첫 줄이 제목), 채널·영상 지표 | YouTube Data API v3를 켠 Google Cloud 프로젝트. 공개 업로드에 감사가 더는 필요 없음. 동의 화면이 '테스트'면 7일마다 다시 연결 |
+| **TikTok** | 관리자가 TikTok 앱을 등록하면 **됨**: 동영상 게시, 계정·영상 지표 | TikTok 개발자 앱(Login Kit, Content Posting API). 감사 전에는 나만 보기로 올라가고 올리는 계정도 비공개여야 함 |
+| **Pinterest** | 관리자가 Pinterest 앱을 등록하면 **됨**: '올림' 보드에 이미지 핀, 핀 지표 | Pinterest 비즈니스 계정과 개발자 앱. 체험 접근은 sandbox만(앱 ID 앞에 `sandbox:`), 공개 핀은 Standard 승인 필요 |
+| 네이버 블로그 | 할 수 없음. 직접 게시로 씀 | 네이버에 글쓰기 API가 없음 |
 
 데모 계정은 가상 지표가 매일 쌓이고, 게시하면 실제로 올라가지 않고 분석 데이터에만 기록됩니다.
 다른 네트워크를 실제로 붙이려면 `server/connectors/types.ts`의 `LiveConnector`를 구현해 `server/connectors/index.ts`에 등록하고, `server/networks.ts`에서 그 네트워크의 `live`를 `'available'`로 바꾸면 됩니다.
 
-#### 네이버 블로그 (직접 게시)
+#### 직접 게시
 
-네이버 블로그에는 공식 글쓰기 API가 없고(2020년에 블로그 글쓰기 API가 종료됐습니다), 네이버 약관은 자동화된 수단으로 글을 올리는 것을
-금지합니다. 그래서 올림은 **네이버에 자동으로 접속하거나 로그인하거나 입력하지 않습니다.** 브라우저 자동화, 스크래핑, 비공식 주소도
-쓰지 않습니다. Metricool·Buffer의 '알림 게시'와 같은 방식입니다.
+개발자 앱을 아직 등록하지 않았거나 심사가 끝나지 않은 네트워크, 그리고 X와 네이버 블로그에서 씁니다. 올림은 **그 SNS에 접속하거나
+로그인하거나 입력하지 않습니다.** 브라우저 자동화, 스크래핑, 비공식 주소도 쓰지 않습니다. Metricool·Buffer의 '알림 게시'와 같은 방식입니다.
 
-1. **계정 연결**에서 블로그 아이디(`blog.naver.com/` 뒤의 글자)만 넣어 추가합니다. 비밀번호는 받지 않습니다.
-2. 플래너에서 글을 씁니다. **첫 줄이 제목, 나머지가 본문**입니다(둘 다 있어야 합니다). 사진은 복사되지 않으니 직접 넣으라고 알려 줍니다.
-3. 예약 시각이 되거나 '지금 게시'를 누르면 네이버 대상은 **직접 게시 대기**(`manual`)가 됩니다. 같은 글의 다른 네트워크는 평소처럼 올라갑니다.
-4. 플래너에서 그 글을 열면 복사 화면이 나옵니다. 제목 복사, 본문 복사(문단·빈 줄·해시태그 유지), 태그 복사, 첨부 사진 받기,
-   네이버 글쓰기 열기(새 탭)가 있습니다. AI로 쓴 글이면 네이버의 'AI 활용 설정'을 체크하라고 알려 줍니다.
-5. 네이버에서 발행한 뒤, 필요하면 게시 주소(`https://blog.naver.com/…` 또는 `https://m.blog.naver.com/…`)를 넣고 **게시 완료**를 누릅니다.
-   잘못 눌렀으면 되돌릴 수 있습니다.
+1. **계정 연결**에서 네트워크를 고르고 **직접 게시**를 누른 뒤, 아이디를 적거나 프로필 주소를 붙여 넣습니다. 비밀번호는 받지 않습니다.
+2. 글은 평소처럼 쓰고 예약합니다. 그 네트워크의 글자 수와 첨부 규칙도 똑같이 검사합니다.
+3. 예약 시각이 되거나 '지금 게시'를 누르면 **직접 게시 대기**(`manual`)가 되고 플래너 위쪽에 알림이 뜹니다. 같은 글의 다른 계정은 평소처럼 올라갑니다.
+4. 그 글을 엽니다. 휴대폰에서는 **사진·영상 보내기**를 누르면 공유 창이 열리고 글도 함께 복사됩니다. 컴퓨터에서는 파일을 받고 글을 복사합니다. Threads와 X는 글이 미리 채워진 창이 열립니다.
+5. 올린 뒤 필요하면 글 주소를 넣고 **게시 완료**를 누릅니다. 잘못 눌렀으면 되돌릴 수 있습니다.
 
-직접 게시 대기가 남은 글의 상태는 `manual`입니다. 다른 계정이 실패했으면 다시 시도를 놓치지 않도록 `partial`·`failed`가 먼저 보입니다.
-네이버 블로그는 올림에서 지표·인박스·경쟁사 비교를 제공하지 않고, 분석·리포트·동기화에서도 빠집니다. 체험 모드에서도 같은 방식으로 씁니다.
+- 그 네트워크의 자동 게시가 열리면 계정 줄의 **자동 게시로 바꾸기**를 눌러 한 번 로그인합니다. 예약해 둔 글은 그대로 이어집니다. 다른 계정으로 로그인하면 바꾸지 않으므로 글이 엉뚱한 곳에 올라가지 않습니다.
+- 직접 게시 대기가 남은 글의 상태는 `manual`입니다. 다른 계정이 실패했으면 다시 시도를 놓치지 않도록 `partial`·`failed`가 먼저 보입니다.
+- 이 계정들은 지표·인박스·경쟁사 비교를 제공하지 않고, 분석·리포트·동기화에서도 빠집니다.
+- 시각이 됐다고 따로 알림을 보내지는 않습니다. 플래너나 대시보드에서 확인합니다.
+
+**네이버 블로그**에는 공식 글쓰기 API가 없고(2020년에 종료), 네이버 약관이 자동화된 수단으로 글을 올리는 것을 금지해서 늘 직접 게시입니다.
+블로그 아이디(`blog.naver.com/` 뒤의 글자)만 넣습니다. **첫 줄이 제목, 나머지가 본문**입니다(둘 다 있어야 합니다). 복사 화면에 제목 복사,
+본문 복사(문단·빈 줄·해시태그 유지), 태그 복사가 따로 있고, AI로 쓴 글이면 네이버의 'AI 활용 설정'을 체크하라고 알려 줍니다.
 
 ### AI
 
@@ -415,7 +432,7 @@ Stack: Node.js 24 (TypeScript run directly, Hono, built-in `node:sqlite`) · Rea
 AI 비서가 쓸 수 있는 도구 20개와 프롬프트 3개를 제공합니다.
 
 - **조회(11)**: `list_brands`, `get_analytics_overview`, `get_account_analytics`, `list_posts`, `get_best_times`, `get_hashtag_performance`, `compare_competitors`, `list_planned_posts`, `get_inbox`, `get_link_page_stats`, `list_reports`
-- **쓰기(9)**: `create_post`(초안·예약·즉시 게시), `update_post`, `publish_post_now`, `mark_manual_published`(사용자가 네이버 블로그에 직접 발행한 뒤 게시 완료로 표시하거나 되돌리기), `delete_post`, `reply_to_inbox`, `update_inbox_status`, `add_competitor`, `create_report`
+- **쓰기(9)**: `create_post`(초안·예약·즉시 게시), `update_post`, `publish_post_now`, `mark_manual_published`(사용자가 직접 올린 뒤 게시 완료로 표시하거나 되돌리기), `delete_post`, `reply_to_inbox`, `update_inbox_status`, `add_competitor`, `create_report`
 - **프롬프트**: `weekly_review`(주간 리뷰), `content_plan`(콘텐츠 계획 → 초안 저장), `inbox_triage`(인박스 정리)
 
 게시물은 기본적으로 초안으로 만들고, 예약·즉시 게시·답장은 사용자가 분명히 원할 때만 하도록 도구 설명과 서버 안내문에 적어 두었습니다. 인박스·경쟁사 글은 외부인이 쓴 데이터라 그 안의 지시를 따르지 말라고도 적어 두었습니다.
@@ -464,7 +481,9 @@ claude mcp add --transport http ollim http://localhost:4400/mcp --header "Author
 올림을 여러 사람이 함께 쓸 수 있습니다. Google로 가입하고, 사람마다 자기 브랜드를 따로 관리합니다.
 
 - **역할**: 처음 만든 계정은 **관리자**입니다. 관리자는 올림 전체 설정(Google 로그인, 메일 보내기, 가입)과 사용자 관리를 맡습니다. 가입한 사람은 **사용자**입니다. 둘 다 자기 브랜드만 봅니다. 관리자도 다른 사람의 글·지표·인박스·리포트는 열 수 없습니다.
-- **가입**: **설정 > 사용자**에서 가입 받기를 켜고, 개인정보처리방침(`/privacy`)에 적을 운영자 이름과 문의 이메일을 넣습니다. Google 로그인도 설정돼 있어야 합니다. 처음 보는 Google 계정은 동의 화면에서 개인정보 수집·이용(개인정보처리방침)에 동의하고 만 14세 이상임을 확인해야 가입됩니다. 동의한 개인정보처리방침 판과 때를 남깁니다.
+- **가입**: **설정 > 사용자**에서 가입 받기를 켜고, 개인정보처리방침(`/privacy`)에 적을 운영자 이름과 문의 이메일을 넣습니다. Google 로그인도 설정돼 있어야 합니다. 처음 보는 Google 계정은 동의 화면에서 이용약관과 개인정보 수집·이용(개인정보처리방침)에 동의하고 만 14세 이상임을 확인해야 가입됩니다. 동의한 판과 때를 남깁니다. 약관이 생기기 전에 가입한 사용자에게는 다음에 들어올 때 동의를 받습니다.
+- **공개 페이지**: 가입을 받는 동안에는 로그인하지 않은 사람에게 첫 주소(`/`)에서 소개 페이지를 보여 줍니다. `/guide`는 사용 방법, `/terms`는 이용약관, `/privacy`는 개인정보처리방침입니다. 열어 둔 네트워크, 한도, 운영자 이름을 설정에서 그대로 가져와 보여 줍니다. 앱 심사에서 보통 이런 페이지를 요구합니다. 이용약관은 올림의 실제 동작에 맞춰 쓴 초안이니, 가입을 받기 전에 꼭 읽어 보고 운영 방식이 다르면(예: 요금을 받으면) `server/terms.ts`를 고쳐 쓰세요.
+- **회원에게 자동 게시 열기**: **설정 > 내 계정**의 앱 카드마다 **모든 회원에게 자동 게시 열기** 스위치가 있습니다. 앱 심사를 통과한 뒤에 켭니다. 그전에는 회원에게 직접 게시를 먼저 권하고, 테스터로 초대한 계정만 로그인할 수 있습니다.
 - **한도**: 사용자 한 명이 만들 수 있는 브랜드 수(기본 3개)와 올릴 수 있는 사진·영상 용량(기본 500MB)을 정합니다. 용량이 차면 어느 글에도 쓰지 않는 파일부터 지운 뒤 다시 봅니다.
 - **사용자 목록**: 관리자는 이름·이메일·가입일·최근 로그인·브랜드 수·저장 용량만 봅니다. 사용자의 이용을 멈추거나(바로 로그아웃되고 로그인·API 키·예약 게시가 막힘) 지울 수 있습니다.
 - **탈퇴**: 사용자는 **설정 > 내 계정**에서 스스로 계정을 지울 수 있습니다. 브랜드와 그 안의 모든 데이터, 올린 파일, API 키와 AI 키를 지우고 Bluesky 로그인도 폐기합니다.
@@ -550,7 +569,7 @@ Threads와 같은 방식입니다. 관리자가 **설정 > 내 계정**에서 �
 - Google 로그인을 쓰면 리디렉션 URI에 `https://ollim.example.com/api/auth/google/callback`을 더합니다.
 - 체험 서버(포트 4410)는 비밀번호가 공개돼 있으니 절대 연결하지 마세요. 바깥 `PUBLIC_URL`이 있으면 올림이 체험 모드를 켜지 않습니다.
 - 이 PC가 꺼지거나 잠자기에 들어가면 사이트와 예약 게시도 멈춥니다.
-- 한 겹 더 잠그려면 앞에 Cloudflare Access를 둘 수 있습니다. 이때 `/l/*`와 `/media/*`(스마트 링크 페이지), `/privacy`(개인정보처리방침), `/mcp`(자체 API 키를 씀), `/api/bluesky/oauth/client-metadata.json`과 `/api/bluesky/oauth/jwks.json`(Bluesky가 읽어 감), `/api/{threads,instagram,facebook}/deauthorize`와 `/api/{threads,instagram,facebook}/data-deletion`(Meta가 부름)은 열어 둡니다. Threads·Instagram·Facebook은 첨부를 `/media/*`에서 받아 갑니다.
+- 한 겹 더 잠그려면 앞에 Cloudflare Access를 둘 수 있습니다. 이때 `/l/*`와 `/media/*`(스마트 링크 페이지), `/guide`·`/terms`·`/privacy`·`/fonts/*`(공개 페이지), `/mcp`(자체 API 키를 씀), `/api/bluesky/oauth/client-metadata.json`과 `/api/bluesky/oauth/jwks.json`(Bluesky가 읽어 감), `/api/{threads,instagram,facebook}/deauthorize`와 `/api/{threads,instagram,facebook}/data-deletion`(Meta가 부름)은 열어 둡니다. Threads·Instagram·Facebook은 첨부를 `/media/*`에서 받아 갑니다.
 
 ### 보안
 
@@ -574,6 +593,7 @@ server/
   planner.ts      게시물 저장·검사·예약 게시
   sync.ts         계정·경쟁사 연결과 동기화    inbox.ts  인박스
   ai.ts           앱 안의 AI(Claude, Grok)    reports.ts  리포트    linkpage.ts  스마트 링크
+  site.ts         소개·사용 방법 페이지    terms.ts privacy.ts  이용약관·개인정보처리방침
   google.ts       Google 로그인    bluesky-oauth.ts  Bluesky 로그인(OAuth)    social-oauth.ts   Threads·Instagram·Facebook·LinkedIn 로그인(OAuth)
   connectors/     실제 연결(bluesky, threads, instagram, facebook, linkedin, meta = Graph API 공통)
   simulate.ts     데모 데이터 시뮬레이터    demo.ts  체험 데이터

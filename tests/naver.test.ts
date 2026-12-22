@@ -123,7 +123,8 @@ test('계정 추가: 블로그 아이디만 받고 자격 증명은 받지 않�
   assert.equal((await env.call('POST', path, { network: 'naver_blog', mode: 'manual', handle: '카페 블로그' })).status, 400)
   assert.equal((await env.call('POST', path, { network: 'naver_blog', mode: 'demo', handle: 'cafe_blog' })).status, 400)
   assert.equal((await env.call('POST', path, { network: 'naver_blog', mode: 'live', handle: 'cafe_blog' })).status, 400)
-  assert.equal((await env.call('POST', path, { network: 'x', mode: 'manual', handle: 'cafe_x' })).status, 400)
+  // Bluesky는 심사 없이 자동 게시가 되므로 직접 게시로는 추가하지 않는다.
+  assert.equal((await env.call('POST', path, { network: 'bluesky', mode: 'manual', handle: 'cafe.bsky.social' })).status, 400)
 
   const { result: added, calls } = await countingFetch(() =>
     env.call<AccountSummary>('POST', path, { network: 'naver_blog', mode: 'manual', handle: 'https://blog.naver.com/cafe_blog', display_name: '카페 블로그' }))

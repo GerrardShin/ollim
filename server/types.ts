@@ -26,7 +26,7 @@
 // PATCH  /brands/:id  Partial<BrandInput>    → Brand
 // DELETE /brands/:id
 //
-// POST   /brands/:id/accounts  AccountInput  → AccountSummary   (네이버 블로그는 mode:'manual', handle에 블로그 아이디만. 자격 증명은 받지 않는다)
+// POST   /brands/:id/accounts  AccountInput  → AccountSummary   (직접 게시는 mode:'manual', handle에 아이디나 프로필 주소만. 자격 증명은 받지 않는다. 네이버 블로그는 manual만 된다)
 // PATCH  /accounts/:id {status:'ok'|'paused'} → AccountSummary
 // POST   /accounts/:id/sync                  → AccountSummary   (지금 지표 가져오기. 직접 게시 계정은 지표를 제공하지 않아 400)
 // DELETE /accounts/:id
@@ -49,9 +49,9 @@
 // POST   /brands/:id/planned  PlannedPostInput → SaveResult
 // POST   /brands/:id/planned/validate  PlannedPostInput → ValidationIssue[]
 // PATCH  /planned/:id  PlannedPostInput      → SaveResult
-// POST   /planned/:id/publish                → PlannedPost     (즉시 게시. 직접 게시 계정(네이버 블로그)은 API 호출 없이 '직접 게시 대기'(manual)가 된다)
+// POST   /planned/:id/publish                → PlannedPost     (즉시 게시. 직접 게시 계정은 API 호출 없이 '직접 게시 대기'(manual)가 된다)
 // POST   /planned/:id/duplicate              → PlannedPost     (초안으로 복제)
-// POST   /targets/:id/manual-done {url?}     → PlannedPost     (직접 게시 대기인 계정을 게시 완료로 표시. url은 https://blog.naver.com/ 또는 https://m.blog.naver.com/ 주소만)
+// POST   /targets/:id/manual-done {url?}     → PlannedPost     (직접 게시 대기인 계정을 게시 완료로 표시. url은 그 네트워크의 https 주소만)
 // POST   /targets/:id/manual-undo            → PlannedPost     (직접 게시 완료 표시를 되돌려 다시 '직접 게시 대기'로)
 // DELETE /planned/:id
 // POST   /media  (multipart: file)           → MediaItem       (이미지·영상 올리기, 최대 50MB)
@@ -114,6 +114,8 @@ export interface Me {
   google_email: string | null
   /** 임시 비밀번호로 로그인했다. 새 비밀번호를 정하기 전까지 다른 기능을 쓸 수 없다 */
   must_change_password: boolean
+  /** 이용약관이 생기기 전에 가입해 아직 동의하지 않은 일반 사용자. 화면이 먼저 동의를 받는다 */
+  needs_terms: boolean
 }
 
 /** 메일 보안 방식. ssl: 처음부터 TLS(보통 465), starttls: 붙은 뒤 STARTTLS(보통 587) */
@@ -163,6 +165,8 @@ export interface BlueskyOAuthStatus {
 export interface SocialAppStatus {
   network: SocialNetwork
   enabled: boolean
+  /** 자동 게시를 모든 회원에게 열었는지. 닫혀 있으면 회원에게는 직접 게시를 먼저 권한다(앱 심사 전) */
+  members_open: boolean
   /** 앱 ID·시크릿이 있는지(https가 아니어도 true일 수 있다) */
   configured: boolean
   source: 'env' | 'settings' | null
@@ -255,7 +259,7 @@ export interface AppState {
   ai: AiStatus
   bluesky_oauth: BlueskyOAuthStatus
   /** 네트워크별 소셜 로그인을 쓸 수 있는지(개발자 앱이 등록되고 https 공개 주소일 때) */
-  social_login: Record<SocialNetwork, { enabled: boolean; reason: string }>
+  social_login: Record<SocialNetwork, { enabled: boolean; reason: string; members_open: boolean }>
   /** 로그인 화면에 '비밀번호를 잊으셨나요?'를 보여 줄지(메일 설정이 있고 체험 모드가 아닐 때) */
   password_reset: { enabled: boolean; minutes: number }
   /** 비밀값을 잠그는 열쇠를 둔 곳(env: OLLIM_SECRET, dpapi: Windows 계정으로 잠금, file: 평문 파일) */
@@ -267,9 +271,11 @@ export interface AppState {
   pending_signup: { email: string; name: string } | null
 }
 
-/** 가입 마치기. 두 동의는 모두 꼭 true여야 한다 */
+/** 가입 마치기. 세 동의는 모두 꼭 true여야 한다 */
 export interface SignupInput {
   name: string
+  /** 이용약관에 동의 */
+  agree_terms: boolean
   /** 개인정보 수집·이용(개인정보처리방침)에 동의 */
   agree_privacy: boolean
   /** 만 14세 이상 */
@@ -333,7 +339,7 @@ export interface Brand extends BrandInput {
 
 /**
  * demo = 체험용 가상 계정, live = 공식 API로 연결한 실제 계정,
- * manual = 직접 게시 계정(네이버 블로그). 자격 증명을 받지 않고, 올림은 글을 준비만 하며 발행은 사용자가 직접 한다.
+ * manual = 직접 게시 계정. 자격 증명을 받지 않고, 올림은 글을 준비만 하며 올리는 일은 사용자가 직접 한다(Bluesky 말고 모든 네트워크).
  */
 export type AccountMode = 'demo' | 'live' | 'manual'
 export type AccountStatus = 'ok' | 'error' | 'paused'
@@ -363,7 +369,7 @@ export interface AccountInput {
   mode: AccountMode
   handle: string
   display_name?: string
-  /** live 연결에 쓰는 비밀값. Bluesky는 { appPassword, service? }. manual(네이버 블로그)은 받지 않는다 */
+  /** live 연결에 쓰는 비밀값. Bluesky는 { appPassword, service? }. manual은 받지 않는다 */
   credentials?: Record<string, string>
 }
 
@@ -509,7 +515,7 @@ export interface PostList {
 // ─ 플래너 ─
 
 /**
- * 게시물 전체 상태. manual = 직접 게시(네이버 블로그)를 기다리는 계정이 남아 있고 실패한 계정은 없음.
+ * 게시물 전체 상태. manual = 직접 게시를 기다리는 계정이 남아 있고 실패한 계정은 없음.
  * 실패한 계정이 있으면 직접 게시 대기가 남아 있어도 partial·failed가 앞선다(다시 시도가 먼저 보이게).
  */
 export type PlannedStatus = 'draft' | 'scheduled' | 'publishing' | 'manual' | 'published' | 'partial' | 'failed'

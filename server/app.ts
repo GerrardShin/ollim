@@ -17,7 +17,7 @@ import {
 } from './auth.ts'
 import { blueskyClientMetadata, blueskyJwks, blueskyOAuthStatus, finishBlueskyOAuth, pruneBlueskySessions, startBlueskyOAuth } from './bluesky-oauth.ts'
 import {
-  deauthorizeSocialUser, deleteSocialUserData, finishSocialOAuth, readSignedRequest, removeSocialConfig, revokeSocialAccount, saveSocialConfig, socialProviders, socialStatus,
+  deauthorizeSocialUser, deleteSocialUserData, finishSocialOAuth, readSignedRequest, removeSocialConfig, revokeSocialAccount, saveSocialConfig, setSocialMembersOpen, socialProviders, socialStatus,
   startSocialOAuth,
 } from './social-oauth.ts'
 import { createBrand, deleteBrand, updateBrand } from './brands.ts'
@@ -37,6 +37,9 @@ import { handleMcpHttp } from './mcp.ts'
 import { MAX_UPLOAD, MEDIA_FILE, mimeOfFile, saveUpload } from './media.ts'
 import { RESET_MINUTES, consumeTempPassword, passwordResetEnabled, requestPasswordReset } from './password-reset.ts'
 import { privacyHtml } from './privacy.ts'
+import { guidePage, introPage } from './site.ts'
+import type { SiteInfo } from './site.ts'
+import { termsHtml } from './terms.ts'
 import { NETWORK_IDS, POST_KINDS, isNetwork } from './networks.ts'
 import type { PostKind } from './networks.ts'
 import {
@@ -49,7 +52,7 @@ import { TOOLS } from './tools.ts'
 import type { ActivityRow, AppState, McpInfo, Me, PostSort } from './types.ts'
 import {
   cancelPendingSignup, completeSignup, deleteMe, deleteUserByAdmin, listUsers, operatorInfo, pendingSignup, saveSignupSettings, setUserDisabled,
-  signupActive, signupSettings,
+  signupActive, signupSettings, acceptTerms, memberLimits,
 } from './users.ts'
 import { runAs } from './viewer.ts'
 import type { Viewer } from './viewer.ts'
@@ -111,7 +114,8 @@ const Schemas = {
   insights: z.object({ brand_id: ID, from: z.string().optional(), to: z.string().optional() }),
   aiReply: z.object({ inbox_id: ID }),
   apiKey: z.object({ name: z.string().trim().min(1).max(40), scope: z.enum(['read', 'write']) }),
-  signup: z.object({ name: z.string().max(40), agree_privacy: z.boolean(), agree_age: z.boolean() }),
+  signup: z.object({ name: z.string().max(40), agree_terms: z.boolean(), agree_privacy: z.boolean(), agree_age: z.boolean() }),
+  membersOpen: z.object({ open: z.boolean() }),
   signupSettings: z.object({
     open: z.boolean(), operator_name: z.string().max(60), operator_email: z.string().max(120),
     brand_limit: z.number().int(), storage_mb: z.number().int(),
@@ -203,8 +207,30 @@ export function createApp(ctx: Ctx, options: { secureCookie: boolean }) {
     })
   })
 
-  // 개인정보처리방침(가입할 때 동의를 받는다). 로그인 없이 누구나 볼 수 있다.
-  app.get('/privacy', (c) => c.html(privacyHtml(operatorInfo(ctx))))
+  // 로그인 없이 누구나 볼 수 있는 페이지: 소개, 사용 방법, 이용약관, 개인정보처리방침(뒤의 둘은 가입할 때 동의를 받는다).
+  const siteInfo = (): SiteInfo => ({
+    baseUrl: ctx.baseUrl,
+    operator: operatorInfo(ctx),
+    auto: ['bluesky', ...socialProviders().filter((p) => {
+      const status = socialStatus(ctx, p)
+      return status.enabled && status.members_open
+    }).map((p) => p.network)],
+    limits: memberLimits(ctx),
+    signup: signupActive(ctx, googleStatus(ctx).enabled),
+  })
+  app.get('/privacy', (c) => c.html(privacyHtml(siteInfo())))
+  app.get('/terms', (c) => c.html(termsHtml(siteInfo())))
+  app.get('/guide', (c) => c.html(guidePage(siteInfo())))
+  // 첫 주소(/)는 가입을 받는 동안에만, 로그인하지 않은 사람에게 소개 페이지를 보여 준다. 로그인 쿠키가 있거나
+  // 가입·로그인에서 돌아온 주소(?signup=1 등)면 앱 화면으로 넘긴다. 혼자 쓰는 올림은 예전처럼 바로 로그인 화면이다.
+  app.get('/', async (c, next) => {
+    if (getCookie(c, SESSION_COOKIE) || new URL(c.req.url).search) return next()
+    const site = siteInfo()
+    if (!site.signup) return next()
+    c.header('cache-control', 'private, no-cache')
+    c.header('vary', 'Cookie')
+    return c.html(introPage(site))
+  })
 
   // MCP(Streamable HTTP). 'Authorization: Bearer <API 키>'가 필요하다. 도구는 키를 만든 사용자로 실행한다.
   app.all('/mcp', async (c) => {
@@ -273,8 +299,8 @@ export function createApp(ctx: Ctx, options: { secureCookie: boolean }) {
       ai: aiStatus(ctx, user ? viewerOf(user) : null),
       bluesky_oauth: blueskyOAuthStatus(ctx),
       social_login: Object.fromEntries(socialProviders().map((p) => {
-        const { enabled, reason } = socialStatus(ctx, p)
-        return [p.network, { enabled, reason }]
+        const { enabled, reason, members_open } = socialStatus(ctx, p)
+        return [p.network, { enabled, reason, members_open }]
       })) as AppState['social_login'],
       password_reset: { enabled: passwordResetEnabled(ctx), minutes: RESET_MINUTES },
       key_store: ctx.secrets.store,
@@ -488,6 +514,10 @@ export function createApp(ctx: Ctx, options: { secureCookie: boolean }) {
   })
 
   // 탈퇴: 내 계정과 내 브랜드·데이터를 모두 지운다(확인란에 내 이메일).
+  api.post('/me/terms', (c) => {
+    acceptTerms(ctx, c.get('user'))
+    return c.json({ ok: true })
+  })
   api.delete('/me', async (c) => {
     await deleteMe(ctx, c.get('user'), (await readBody(c, Schemas.deleteMe)).confirm)
     deleteCookie(c, SESSION_COOKIE, { path: '/' })
@@ -700,6 +730,10 @@ export function createApp(ctx: Ctx, options: { secureCookie: boolean }) {
     api.delete(`/${provider.network}`, (c) => {
       adminOnly(c)
       return c.json(removeSocialConfig(ctx, provider, actor(c)))
+    })
+    api.put(`/${provider.network}/members`, async (c) => {
+      adminOnly(c)
+      return c.json(setSocialMembersOpen(ctx, provider, (await readBody(c, Schemas.membersOpen)).open, actor(c)))
     })
   }
   api.delete('/me/google', (c) => {

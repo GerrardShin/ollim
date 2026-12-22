@@ -11,6 +11,7 @@ import { setThreadsTestEndpoints, threads, threadsProvider } from '../server/con
 import { ConnectorError } from '../server/connectors/types.ts'
 import { getAccount } from '../server/domain.ts'
 import type { AccountRow } from '../server/domain.ts'
+import { processDue } from '../server/planner.ts'
 import { socialAccessToken } from '../server/social-oauth.ts'
 import type { AppState, Brand, PlannedPost, SaveResult, SocialAppStatus } from '../server/types.ts'
 import { setup } from './helpers.ts'
@@ -321,6 +322,103 @@ test('거절·다른 계정으로 다시 연결·같은 핸들의 데모 계정�
     const competitor = await e.call<{ mode: string }>('POST', `/api/brands/${e.brand.id}/competitors`, { network: 'threads', handle: 'rival' })
     assert.equal(competitor.status, 200)
     assert.equal(competitor.data.mode, 'demo')
+  } finally {
+    e.close()
+  }
+})
+
+test('모든 회원에게 자동 게시 열기: 앱을 등록한 뒤에만 열리고, 앱 설정을 지우면 함께 닫힌다', async () => {
+  const e = await env()
+  try {
+    const opened = async () => (await e.call<AppState>('GET', '/api/state')).data.social_login.threads
+    assert.equal((await e.call('PUT', '/api/threads/members', { open: true })).status, 400)
+    await configure(e)
+    // 앱을 등록해도 심사 전일 수 있으니, 관리자가 열기 전까지는 닫혀 있다.
+    assert.deepEqual(await opened(), { enabled: true, reason: '', members_open: false })
+
+    const result = await e.call<SocialAppStatus>('PUT', '/api/threads/members', { open: true })
+    assert.equal(result.status, 200)
+    assert.equal(result.data.members_open, true)
+    assert.equal((await opened()).members_open, true)
+    assert.equal((await e.call<SocialAppStatus>('PUT', '/api/threads/members', { open: false })).data.members_open, false)
+    assert.equal((await e.call('PUT', '/api/threads/members', { open: 'yes' })).status, 400)
+
+    await e.call('PUT', '/api/threads/members', { open: true })
+    assert.equal((await e.call<SocialAppStatus>('DELETE', '/api/threads')).data.members_open, false)
+    // 일반 회원은 바꿀 수 없다.
+    e.ctx.db.run("UPDATE users SET role = 'member'")
+    assert.equal((await e.call('PUT', '/api/threads/members', { open: true })).status, 403)
+  } finally {
+    e.close()
+  }
+})
+
+test('직접 게시 계정에 로그인하면 자동 게시로 바뀌고, 예약해 둔 글도 저절로 올라간다', async () => {
+  const e = await env()
+  try {
+    await configure(e)
+    const path = `/api/brands/${e.brand.id}/accounts`
+    const manual = (await e.call<{ id: number; mode: string }>('POST', path, { network: 'threads', mode: 'manual', handle: 'Ollim_Tester' })).data
+    assert.equal(manual.mode, 'manual')
+    const plan = async (text: string, scheduled_at: number) => (await e.call<SaveResult>('POST', `/api/brands/${e.brand.id}/planned`, {
+      text, media: [], account_ids: [manual.id], scheduled_at, status: 'scheduled',
+    })).data.post
+    const now = Date.now()
+    const waiting = await plan('바꾸기 전에 직접 올릴 차례가 된 글', now + 60_000)
+    const later = await plan('바꾼 뒤에 올라갈 글', now + 120_000)
+    await processDue(e.ctx, now + 61_000)
+
+    // 다른 계정으로 로그인하면 예약 글이 엉뚱한 곳에 올라가므로 바꾸지 않는다.
+    assert.equal(await login(e, 'other-code', { account_id: manual.id }), `${ORIGIN}/connections?threads_error=mismatch`)
+    assert.equal(getAccount(e.ctx, manual.id).mode, 'manual')
+
+    fake.reset()
+    assert.equal(await login(e, 'good-code', { account_id: manual.id }), `${ORIGIN}/connections?threads=connected`)
+    await settled(e, 'threads')
+    const account = getAccount(e.ctx, manual.id)
+    assert.equal(account.mode, 'live')
+    assert.equal(account.handle, 'ollim_tester')
+    assert.equal(account.external_id, '9001')
+    assert.equal(account.status, 'ok')
+    assert.equal(threadsAccounts(e).length, 1)
+
+    await processDue(e.ctx, now + 121_000)
+    const planned = (await e.call<PlannedPost[]>('GET', `/api/brands/${e.brand.id}/planned`)).data
+    const auto = planned.find((p) => p.id === later.id)!
+    assert.equal(auto.status, 'published', JSON.stringify(auto.targets))
+    assert.match(auto.targets[0].url, /^https:\/\/www\.threads\.com\//)
+
+    // 이미 '직접 게시 대기'였던 글은 저절로 올라가지 않고, 사용자가 마무리할 수 있다.
+    const target = planned.find((p) => p.id === waiting.id)!.targets[0]
+    assert.equal(target.status, 'manual')
+    const done = await e.call<PlannedPost>('POST', `/api/targets/${target.id}/manual-done`, {})
+    assert.equal(done.status, 200, JSON.stringify(done.data))
+    assert.equal(done.data.status, 'published')
+    // 자동 게시로 바뀐 계정의 '게시 완료'는 되돌리지 않는다(다시 직접 올릴 계정이 아니다).
+    assert.equal((await e.call('POST', `/api/targets/${target.id}/manual-undo`)).status, 400)
+  } finally {
+    e.close()
+  }
+})
+
+test('계정 추가로 로그인해도 같은 아이디의 직접 게시 계정이 있으면 새로 만들지 않고 바꾼다', async () => {
+  const e = await env()
+  try {
+    await configure(e)
+    const path = `/api/brands/${e.brand.id}/accounts`
+    const manual = (await e.call<{ id: number }>('POST', path, { network: 'threads', mode: 'manual', handle: 'OLLIM_tester' })).data
+    assert.equal(await login(e, 'good-code'), `${ORIGIN}/connections?threads=connected`)
+    assert.deepEqual(threadsAccounts(e).map((a) => a.id), [manual.id])
+
+    // 같은 계정이 이미 자동 게시로 연결돼 있으면, 다른 이름으로 적어 둔 직접 게시 계정을 또 바꾸지 않는다.
+    const other = (await e.call<{ id: number }>('POST', path, { network: 'threads', mode: 'manual', handle: '9001' })).data
+    assert.equal(await login(e, 'good-code', { account_id: other.id }), `${ORIGIN}/connections?threads_error=duplicate`)
+    assert.equal(getAccount(e.ctx, other.id).mode, 'manual')
+
+    // 체험용 계정은 로그인으로 바꾸지 않는다.
+    const demo = e.brand.accounts.find((a) => a.network === 'threads' && a.mode === 'demo')
+    assert.ok(demo)
+    assert.equal((await e.call('POST', '/api/threads/oauth/start', { brand_id: e.brand.id, account_id: demo.id })).status, 400)
   } finally {
     e.close()
   }

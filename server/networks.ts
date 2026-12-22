@@ -66,7 +66,7 @@ export const NETWORKS: Record<Network, NetworkInfo> = {
     id: 'x', label: 'X', color: '#101010', maxChars: 280, mediaRequired: 'none', maxMedia: 4,
     metrics: { impressions: true, reach: false, saves: true, videoViews: true },
     kinds: ['text', 'image', 'video', 'link'],
-    live: 'planned', liveNote: 'X API 유료 요금제(Basic 이상)와 개발자 앱이 필요합니다.',
+    live: 'planned', liveNote: 'X는 자동 게시에 사용료(API 유료 요금제)가 들어 지원하지 않습니다.',
   },
   linkedin: {
     id: 'linkedin', label: 'LinkedIn', color: '#0A66C2', maxChars: 3000, mediaRequired: 'none', maxMedia: 9,
@@ -91,7 +91,7 @@ export const NETWORKS: Record<Network, NetworkInfo> = {
     id: 'bluesky', label: 'Bluesky', color: '#1185FE', maxChars: 300, mediaRequired: 'none', maxMedia: 4,
     metrics: { impressions: false, reach: false, saves: false, videoViews: false },
     kinds: ['text', 'image', 'link'],
-    live: 'available', liveNote: '핸들과 앱 비밀번호만 있으면 바로 연결됩니다.',
+    live: 'available', liveNote: 'Bluesky에 로그인하면 바로 자동 게시로 연결됩니다.',
   },
   pinterest: {
     id: 'pinterest', label: 'Pinterest', color: '#BD081C', maxChars: 500, mediaRequired: 'image', maxMedia: 1,
@@ -111,9 +111,87 @@ export const NETWORKS: Record<Network, NetworkInfo> = {
   },
 }
 
-/** 직접 게시 네트워크인지(공식 글쓰기 API가 없어 사용자가 붙여넣고 발행한다) */
+/** 직접 게시만 되는 네트워크인지(공식 글쓰기 API가 없어 사용자가 붙여넣고 발행한다) */
 export function isManualNetwork(network: Network): boolean {
   return NETWORKS[network].live === 'manual'
+}
+
+interface ManualInfo {
+  /** 프로필·게시물 주소로 받을 도메인(하위 도메인 포함) */
+  hosts: string[]
+  /** 글을 올리러 갈 주소. 글을 미리 채워 주는 공식 공유 주소가 있으면 그 주소에 글을 넣는다 */
+  compose: (handle: string, text: string) => string
+  /** compose가 글을 미리 채워 주는지(Threads·X의 공식 웹 인텐트) */
+  prefill?: boolean
+}
+
+/**
+ * 직접 게시를 쓸 수 있는 네트워크. 올림은 그 네트워크에 접속하지 않고, 예약 시각이 되면 '직접 게시 대기'로 알린 뒤
+ * 사용자가 글을 복사하고 사진을 받아 직접 올린다. 개발자 앱 심사가 없어도 누구나 쓸 수 있다.
+ * Bluesky는 심사 없이 자동 게시가 되므로 뺀다.
+ */
+const MANUAL: Partial<Record<Network, ManualInfo>> = {
+  naver_blog: { hosts: ['blog.naver.com'], compose: (handle) => naverWriteUrl(handle) },
+  instagram: { hosts: ['instagram.com'], compose: () => 'https://www.instagram.com/' },
+  facebook: { hosts: ['facebook.com'], compose: (handle) => `https://www.facebook.com/${encodeURIComponent(handle)}` },
+  threads: { hosts: ['threads.com', 'threads.net'], compose: (_, text) => `https://www.threads.com/intent/post?text=${encodeURIComponent(text)}`, prefill: true },
+  x: { hosts: ['x.com', 'twitter.com'], compose: (_, text) => `https://x.com/intent/tweet?text=${encodeURIComponent(text)}`, prefill: true },
+  linkedin: { hosts: ['linkedin.com'], compose: () => 'https://www.linkedin.com/feed/' },
+  tiktok: { hosts: ['tiktok.com'], compose: () => 'https://www.tiktok.com/upload' },
+  youtube: { hosts: ['youtube.com', 'youtu.be'], compose: () => 'https://studio.youtube.com/' },
+  pinterest: { hosts: ['pinterest.com', 'pin.it'], compose: () => 'https://www.pinterest.com/pin-creation-tool/' },
+}
+
+/** 직접 게시 계정으로 추가할 수 있는 네트워크인지 */
+export const canPublishManually = (network: Network): boolean => !!MANUAL[network]
+
+/** 직접 게시할 때 여는 주소. 글이 미리 채워지면 prefilled가 true */
+export function manualCompose(network: Network, handle: string, text: string): { url: string; prefilled: boolean } {
+  const info = MANUAL[network]
+  if (!info) return { url: profileUrl(network, handle), prefilled: false }
+  const url = info.compose(handle, text)
+  // 아주 긴 글을 주소에 넣으면 열리지 않는 브라우저가 있어, 그때는 글 없이 연다(글은 복사해 붙여넣는다).
+  if (info.prefill && url.length > 6000) return { url: info.compose(handle, ''), prefilled: false }
+  return { url, prefilled: !!info.prefill }
+}
+
+const hostMatches = (host: string, allowed: string[]) => allowed.some((name) => host === name || host.endsWith(`.${name}`))
+
+/**
+ * 직접 게시 계정의 아이디를 정리한다. 프로필 주소를 붙여넣어도 아이디만 남긴다. 규칙에 맞지 않으면 null.
+ */
+export function normalizeManualHandle(network: Network, value: string): string | null {
+  if (network === 'naver_blog') return normalizeNaverBlogId(value)
+  const info = MANUAL[network]
+  if (!info) return null
+  let id = value.trim()
+  if (id.includes('/')) {
+    try {
+      const url = new URL(/^https?:\/\//i.test(id) ? id : `https://${id}`)
+      if (!hostMatches(url.hostname.toLowerCase(), info.hosts)) return null
+      const parts = url.pathname.split('/').filter(Boolean)
+      // linkedin.com/in/이름, youtube.com/channel/UC…처럼 종류가 앞에 붙는 주소는 그다음이 아이디다.
+      if (parts.length > 1 && /^(in|company|channel|c|user|p|pages)$/i.test(parts[0])) parts.shift()
+      // facebook.com/profile.php?id=숫자
+      id = (network === 'facebook' && url.searchParams.get('id')) || decodeURIComponent(parts[0] ?? '')
+    } catch {
+      return null
+    }
+  }
+  id = id.replace(/^@+/, '')
+  return /^[\p{L}\p{N}._-]{1,100}$/u.test(id) ? id : null
+}
+
+/** 직접 게시 완료 때 받는 게시 주소인지(그 네트워크의 https 주소만) */
+export function isManualPostUrl(network: Network, value: string): boolean {
+  if (network === 'naver_blog') return isNaverBlogPostUrl(value)
+  const info = MANUAL[network]
+  if (!info || !/^https:\/\//i.test(value)) return false
+  try {
+    return hostMatches(new URL(value).hostname.toLowerCase(), info.hosts)
+  } catch {
+    return false
+  }
 }
 
 /** 경쟁사 비교를 할 수 있는 네트워크. 직접 게시 네트워크는 공개 지표를 가져올 수 없어 뺀다. */
@@ -141,7 +219,7 @@ export function naverWriteUrl(blogId: string): string {
   return `https://blog.naver.com/${encodeURIComponent(blogId)}?Redirect=Write&`
 }
 
-/** 직접 게시 완료 때 받는 게시 주소인지(네이버 블로그 PC·모바일 주소만) */
+/** 네이버 블로그 게시 주소인지(PC·모바일 주소만) */
 export function isNaverBlogPostUrl(value: string): boolean {
   if (!/^https:\/\/(m\.)?blog\.naver\.com\//.test(value)) return false
   try {

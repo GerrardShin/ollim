@@ -86,7 +86,9 @@ export function toAccountSummary(row: AccountRow): AccountSummary {
     followers: row.followers,
     last_synced_at: row.last_synced_at,
     // LinkedIn 개인 계정은 프로필 주소용 이름을 받지 못해, 로그인한 사람의 프로필로 가는 주소를 쓴다.
-    profile_url: row.network === 'linkedin' && row.mode === 'live' ? 'https://www.linkedin.com/in/me/' : profileUrl(row.network, row.handle),
+    profile_url: row.network === 'linkedin' && row.mode !== 'demo'
+      ? (row.mode === 'live' ? 'https://www.linkedin.com/in/me/' : `https://www.linkedin.com/in/${encodeURIComponent(row.handle)}/`)
+      : profileUrl(row.network, row.handle),
     auth: row.mode === 'live' ? (row.auth === 'oauth' ? 'oauth' : 'password') : null,
     auth_expires_at: row.mode === 'live' && row.auth === 'oauth' ? row.auth_expires_at ?? null : null,
   }
@@ -143,7 +145,7 @@ export function brandAccounts(ctx: Ctx, brandId: number): AccountRow[] {
   return ctx.db.all<AccountRow>('SELECT * FROM accounts WHERE brand_id = ? ORDER BY id', brandId)
 }
 
-/** 지표(팔로워·게시물 반응)를 모으는 계정인지. 직접 게시 계정(네이버 블로그)은 지표를 제공하지 않아 분석에서 뺀다. */
+/** 지표(팔로워·게시물 반응)를 모으는 계정인지. 직접 게시 계정은 지표를 가져올 길이 없어 분석에서 뺀다. */
 export function hasMetrics(account: { mode: AccountMode }): boolean {
   return account.mode !== 'manual'
 }

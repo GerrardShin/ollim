@@ -1,7 +1,8 @@
 // Google로 처음 온 사람의 가입 검사. 진짜 Google 대신 토큰 엔드포인트만 흉내 낸다(google.test.ts와 같은 방식).
 // - 관리자가 가입 받기를 켜고 운영자 정보를 넣어야 받는다.
-// - Google 로그인을 마치면 바로 만들지 않고 동의 화면(개인정보처리방침·만 14세 이상)을 거친다.
-// - 가입한 사람은 일반 사용자(member)이고 동의한 개인정보처리방침 판과 때가 남는다.
+// - Google 로그인을 마치면 바로 만들지 않고 동의 화면(이용약관·개인정보처리방침·만 14세 이상)을 거친다.
+// - 가입한 사람은 일반 사용자(member)이고 동의한 이용약관·개인정보처리방침 판과 때가 남는다.
+// - 이용약관이 생기기 전에 가입한 사람은 다음에 들어올 때 약관 동의만 따로 받는다.
 
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -12,6 +13,7 @@ import { createApp } from '../server/app.ts'
 import { openContext } from '../server/context.ts'
 import type { Ctx } from '../server/domain.ts'
 import { PRIVACY_VERSION } from '../server/privacy.ts'
+import { TERMS_VERSION } from '../server/terms.ts'
 import type { AppState, SignupSettings } from '../server/types.ts'
 
 const BASE = 'http://test.local'
@@ -150,25 +152,30 @@ test('처음 보는 Google 계정은 동의 화면을 거쳐 일반 사용자로
   // 가입 대기 쿠키가 없는 다른 브라우저에는 보이지 않는다.
   assert.equal((await new Browser().json<AppState>('GET', '/api/state')).data.pending_signup, null)
 
-  // 두 동의가 모두 있어야 한다.
-  assert.equal((await browser.json('POST', '/api/signup', { name: '새 손님', agree_privacy: false, agree_age: true })).status, 400)
-  assert.equal((await browser.json('POST', '/api/signup', { name: '새 손님', agree_privacy: true, agree_age: false })).status, 400)
-  assert.equal((await browser.json('POST', '/api/signup', { name: ' ', agree_privacy: true, agree_age: true })).status, 400)
-  assert.equal((await new Browser().json('POST', '/api/signup', { name: '남', agree_privacy: true, agree_age: true })).status, 410, '쿠키 없이는 가입할 수 없다')
+  // 세 동의가 모두 있어야 한다.
+  assert.equal((await browser.json('POST', '/api/signup', { name: '새 손님', agree_terms: false, agree_privacy: true, agree_age: true })).status, 400)
+  assert.equal((await browser.json('POST', '/api/signup', { name: '새 손님', agree_privacy: true, agree_age: true })).status, 400, '이용약관 동의를 빼면 받지 않는다')
+  assert.equal((await browser.json('POST', '/api/signup', { name: '새 손님', agree_terms: true, agree_privacy: false, agree_age: true })).status, 400)
+  assert.equal((await browser.json('POST', '/api/signup', { name: '새 손님', agree_terms: true, agree_privacy: true, agree_age: false })).status, 400)
+  assert.equal((await browser.json('POST', '/api/signup', { name: ' ', agree_terms: true, agree_privacy: true, agree_age: true })).status, 400)
+  assert.equal((await new Browser().json('POST', '/api/signup', { name: '남', agree_terms: true, agree_privacy: true, agree_age: true })).status, 410, '쿠키 없이는 가입할 수 없다')
 
-  const done = await browser.json('POST', '/api/signup', { name: '새 손님', agree_privacy: true, agree_age: true })
+  const done = await browser.json('POST', '/api/signup', { name: '새 손님', agree_terms: true, agree_privacy: true, agree_age: true })
   assert.equal(done.status, 200)
   const me = (await browser.json<AppState>('GET', '/api/state')).data
   assert.equal(me.user?.email, NEWBIE.email)
   assert.equal(me.user?.role, 'member')
   assert.equal(me.user?.has_password, false)
   assert.equal(me.pending_signup, null)
-  const row = ctx.db.get<{ role: string; privacy_version: string; privacy_agreed_at: number; google_sub: string }>(
-    'SELECT role, privacy_version, privacy_agreed_at, google_sub FROM users WHERE email = ?', NEWBIE.email,
+  assert.equal(me.user?.needs_terms, false)
+  const row = ctx.db.get<{ role: string; privacy_version: string; privacy_agreed_at: number; terms_version: string; terms_agreed_at: number; google_sub: string }>(
+    'SELECT role, privacy_version, privacy_agreed_at, terms_version, terms_agreed_at, google_sub FROM users WHERE email = ?', NEWBIE.email,
   )!
   assert.equal(row.role, 'member')
   assert.equal(row.privacy_version, PRIVACY_VERSION)
   assert.ok(Date.now() - row.privacy_agreed_at < 60_000)
+  assert.equal(row.terms_version, TERMS_VERSION)
+  assert.ok(Date.now() - row.terms_agreed_at < 60_000)
   assert.equal(row.google_sub, NEWBIE.sub)
   assert.equal(ctx.db.value('SELECT COUNT(*) FROM pending_signups'), 0)
   // 새 사용자는 브랜드가 없다(첫 브랜드 만들기 화면으로 간다). 관리자 브랜드도 보이지 않는다.
@@ -187,12 +194,28 @@ test('가입 대기는 30분이 지나거나 취소하면 끝나고, 가입을 �
 
   assert.equal(await googleLogin(browser, later), '/?signup=1')
   ctx.db.run('UPDATE pending_signups SET expires_at = ?', Date.now() - 1)
-  assert.equal((await browser.json('POST', '/api/signup', { name: '나중', agree_privacy: true, agree_age: true })).status, 410)
+  assert.equal((await browser.json('POST', '/api/signup', { name: '나중', agree_terms: true, agree_privacy: true, agree_age: true })).status, 410)
 
   assert.equal(await googleLogin(browser, later), '/?signup=1')
   await admin.json('PUT', '/api/admin/signup', { open: false, operator_name: '올림 <운영팀>', operator_email: 'help@example.com', brand_limit: 3, storage_mb: 500 })
-  assert.equal((await browser.json('POST', '/api/signup', { name: '나중', agree_privacy: true, agree_age: true })).status, 403)
+  assert.equal((await browser.json('POST', '/api/signup', { name: '나중', agree_terms: true, agree_privacy: true, agree_age: true })).status, 403)
   assert.equal(ctx.db.get('SELECT 1 FROM users WHERE email = ?', later.email), undefined)
+})
+
+test('이용약관이 생기기 전에 가입한 사용자에게는 약관 동의를 따로 받고, 관리자에게는 묻지 않는다', async () => {
+  const id = ctx.db.value<number>('SELECT id FROM users WHERE email = ?', NEWBIE.email)!
+  ctx.db.run('UPDATE users SET terms_version = NULL, terms_agreed_at = NULL WHERE id = ?', id)
+  const browser = new Browser()
+  assert.equal(await googleLogin(browser, NEWBIE), '/')
+  assert.equal((await browser.json<AppState>('GET', '/api/state')).data.user?.needs_terms, true)
+  assert.equal((await admin.json<AppState>('GET', '/api/state')).data.user?.needs_terms, false)
+
+  assert.equal((await new Browser().json('POST', '/api/me/terms')).status, 401)
+  assert.equal((await browser.json('POST', '/api/me/terms')).status, 200)
+  assert.equal((await browser.json<AppState>('GET', '/api/state')).data.user?.needs_terms, false)
+  const row = ctx.db.get<{ terms_version: string; terms_agreed_at: number }>('SELECT terms_version, terms_agreed_at FROM users WHERE id = ?', id)!
+  assert.equal(row.terms_version, TERMS_VERSION)
+  assert.ok(Date.now() - row.terms_agreed_at < 60_000)
 })
 
 test('이용을 멈춘 사용자는 Google로도 로그인하지 못한다', async () => {

@@ -496,6 +496,8 @@ hr {
 @media (max-width: 900px) {
   .shell {
     grid-template-columns: minmax(0, 1fr);
+    /* 내용이 짧아도 위쪽 막대가 늘어나지 않게 남는 높이는 본문이 차지한다. */
+    grid-template-rows: auto 1fr;
   }
 
   .sidebar {
@@ -503,13 +505,17 @@ hr {
     z-index: 50;
     inset: 0 auto 0 0;
     width: min(84vw, 300px);
+    /* 닫혀 있을 때는 그림자가 화면 가장자리에 비치거나 키보드로 들어가지 않게 숨긴다. */
+    visibility: hidden;
     transform: translateX(-100%);
-    transition: transform 0.18s ease;
-    box-shadow: var(--shadow-md);
+    transition: transform 0.18s ease, visibility 0s linear 0.18s;
   }
 
   .sidebar.open {
+    visibility: visible;
     transform: none;
+    transition-delay: 0s;
+    box-shadow: var(--shadow-md);
   }
 
   .scrim {
@@ -1072,6 +1078,8 @@ hr {
 
 .modal {
   width: 100%;
+  /* 안의 표가 넓어도 창이 화면 밖으로 나가지 않게 한다(표만 옆으로 민다). */
+  min-width: 0;
   max-width: 560px;
   border: 1px solid var(--border);
   border-radius: 16px;

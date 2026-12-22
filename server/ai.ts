@@ -497,7 +497,7 @@ function analyticsDigest(ctx: Ctx, brandId: number, range: Range, accountIds?: n
 
 export async function insights(ctx: Ctx, brandId: number, range: Range): Promise<InsightResult> {
   getBrand(ctx, brandId)
-  if (!metricAccounts(ctx, brandId).length) throw new AppError(400, '분석할 계정이 없습니다. 지표를 모으는 계정을 먼저 연결해 주세요(네이버 블로그는 지표를 제공하지 않습니다).')
+  if (!metricAccounts(ctx, brandId).length) throw new AppError(400, '분석할 계정이 없습니다. 지표를 모으는 계정을 먼저 연결해 주세요(직접 게시 계정은 지표를 제공하지 않습니다).')
   const digest = analyticsDigest(ctx, brandId, range)
   const prompt = `기간: ${range.from} ~ ${range.to}\n\n<data>\n${JSON.stringify(digest)}\n</data>\n\n이 데이터로 인사이트를 3~5개 써 주세요.`
   const result = await ask(ctx, { system: INSIGHT_SYSTEM, prompt, schema: InsightSchema, effort: 'medium' })

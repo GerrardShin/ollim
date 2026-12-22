@@ -39,6 +39,12 @@ if (!localOnly && !ctx.db.get('SELECT 1 FROM users LIMIT 1')) {
 }
 
 const app = createApp(ctx, { secureCookie: process.env.COOKIE_SECURE === '1' })
+// 소개·약관 페이지의 글꼴(Pretendard, 쓰는 글자만 나눠 받는 판). 앱 화면은 빌드한 파일에 들어 있다.
+app.use('/fonts/*', async (c, next) => {
+  await next()
+  if (c.res.ok) c.header('Cache-Control', 'public, max-age=2592000')
+})
+app.use('/fonts/*', serveStatic({ root: './node_modules/pretendard/dist/web/variable', rewriteRequestPath: (path) => path.replace(/^\/fonts/, '') }))
 app.use('/assets/*', async (c, next) => {
   await next()
   if (c.res.ok) c.header('Cache-Control', 'public, max-age=31536000, immutable')

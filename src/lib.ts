@@ -124,7 +124,7 @@ const BRAND_KEY = 'ollim-brand'
 export const savedBrandId = () => Number(localStorage.getItem(BRAND_KEY)) || null
 export const saveBrandId = (id: ID) => localStorage.setItem(BRAND_KEY, String(id))
 
-/** 지표를 모으는 계정(분석·인박스·리포트용). 직접 게시 계정(네이버 블로그)은 지표가 없어 뺀다. */
+/** 지표를 모으는 계정(분석·인박스·리포트용). 직접 게시 계정은 지표가 없어 뺀다. */
 export function metricAccounts(brand: Brand): AccountSummary[] {
   return brand.accounts.filter((account) => account.mode !== 'manual')
 }

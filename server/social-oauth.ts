@@ -113,7 +113,7 @@ const flows = new Map<string, Flow>()
 
 // ───────────── 앱 설정 ─────────────
 
-const settingKeys = (network: SocialNetwork) => ({ id: `${network}_app_id`, secret: `${network}_app_secret`, config: `${network}_config_id` })
+const settingKeys = (network: SocialNetwork) => ({ id: `${network}_app_id`, secret: `${network}_app_secret`, config: `${network}_config_id`, members: `${network}_members_open` })
 
 function envConfigured(provider: SocialProvider) {
   return !!(process.env[provider.env.id]?.trim() && process.env[provider.env.secret]?.trim())
@@ -145,6 +145,7 @@ export function socialStatus(ctx: Ctx, provider: SocialProvider): SocialAppStatu
   return {
     network: provider.network,
     enabled: https && !!found,
+    members_open: ctx.db.setting(settingKeys(provider.network).members) === '1',
     configured: !!found,
     source: found?.source ?? null,
     app_id: found?.appId ?? null,
@@ -191,8 +192,20 @@ export function removeSocialConfig(ctx: Ctx, provider: SocialProvider, actor: st
     ctx.db.setSetting(keys.id, null)
     ctx.db.setSetting(keys.secret, null)
     ctx.db.setSetting(keys.config, null)
+    ctx.db.setSetting(keys.members, null)
   })
   logActivity(ctx, actor, `${provider.label} 앱 설정 삭제`)
+  return socialStatus(ctx, provider)
+}
+
+/**
+ * 자동 게시를 모든 회원에게 열거나 닫는다. 앱 심사를 통과하기 전에는 테스터로 초대한 계정만 로그인할 수 있어,
+ * 닫아 두면 회원에게는 직접 게시를 먼저 권한다(초대받은 회원은 그래도 연결할 수 있다).
+ */
+export function setSocialMembersOpen(ctx: Ctx, provider: SocialProvider, open: boolean, actor: string): SocialAppStatus {
+  if (open && !appConfig(ctx, provider)) throw new AppError(400, `${provider.label} 앱을 먼저 등록해 주세요.`)
+  ctx.db.setSetting(settingKeys(provider.network).members, open ? '1' : null)
+  logActivity(ctx, actor, `${provider.label} 자동 게시`, open ? '모든 회원에게 엶' : '회원에게 닫음')
   return socialStatus(ctx, provider)
 }
 
@@ -213,8 +226,9 @@ export function startSocialOAuth(ctx: Ctx, provider: SocialProvider, userId: num
   getBrand(ctx, input.brand_id)
   if (input.account_id !== undefined) {
     const account = getAccount(ctx, input.account_id)
-    if (account.brand_id !== input.brand_id || account.network !== provider.network || account.mode !== 'live') {
-      throw new AppError(400, `${provider.label}에 실제로 연결한 계정만 다시 연결할 수 있습니다.`)
+    // 직접 게시 계정은 로그인하면 자동 게시로 바뀐다(예약한 글은 그대로 이어진다).
+    if (account.brand_id !== input.brand_id || account.network !== provider.network || account.mode === 'demo') {
+      throw new AppError(400, `${provider.label} 자동 게시나 직접 게시 계정만 로그인으로 이어 갈 수 있습니다.`)
     }
   }
   pruneFlows(userId)
@@ -279,31 +293,45 @@ function saveGrants(ctx: Ctx, provider: SocialProvider, flow: Flow, userName: st
     const taken = grant.handle !== account.handle &&
       ctx.db.get('SELECT 1 FROM accounts WHERE brand_id = ? AND network = ? AND handle = ? AND id != ?', account.brand_id, network, grant.handle, account.id)
     ctx.db.run(
-      `UPDATE accounts SET credentials = ?, external_id = ?, handle = ?, display_name = ?, avatar_url = ?, auth = 'oauth', auth_expires_at = ?,
+      `UPDATE accounts SET mode = 'live', credentials = ?, external_id = ?, handle = ?, display_name = ?, avatar_url = ?, auth = 'oauth', auth_expires_at = ?,
          status = 'ok', status_message = '' WHERE id = ?`,
       credentialsOf(grant), grant.externalId, taken ? account.handle : grant.handle, grant.displayName, isHttpUrl(grant.avatarUrl) ? grant.avatarUrl : '',
       grant.expiresAt, account.id,
     )
-    logActivity(ctx, userName, '계정 다시 연결', `${label} @${grant.handle} (${label} 로그인)`, account.brand_id)
+    logActivity(ctx, userName, account.mode === 'manual' ? '자동 게시로 바꿈' : '계정 다시 연결', `${label} @${grant.handle} (${label} 로그인)`, account.brand_id)
     return account.id
   }
 
   if (flow.account !== null) {
-    const account = ctx.db.get<AccountRow>("SELECT * FROM accounts WHERE id = ? AND brand_id = ? AND network = ? AND mode = 'live'", flow.account, flow.brand, network)
+    const account = ctx.db.get<AccountRow>("SELECT * FROM accounts WHERE id = ? AND brand_id = ? AND network = ? AND mode != 'demo'", flow.account, flow.brand, network)
     if (!account) return { ok: false, code: 'failed', brandId: flow.brand }
-    const grant = grants.find((g) => g.externalId === account.external_id) ?? (account.external_id ? null : grants[0])
+    const manual = account.mode === 'manual'
+    // 직접 게시 계정은 아이디만 알고 있어 아이디(또는 채널·페이지 번호)로 찾는다. 다른 계정으로 로그인했는데 그대로 바꾸면
+    // 예약해 둔 글이 엉뚱한 계정에 올라가므로, 맞는 것이 없으면 멈춘다.
+    // LinkedIn만은 프로필 주소용 아이디를 앱에 주지 않아 견줄 수 없다. 로그인한 사람 한 명뿐이라 그 사람으로 본다.
+    const typed = account.handle.toLowerCase()
+    const byHandle = () => grants.find((g) => g.handle.toLowerCase() === typed || g.externalId.toLowerCase() === typed) ?? (!manual || network === 'linkedin' ? grants[0] : null)
+    const grant = grants.find((g) => g.externalId === account.external_id) ?? (account.external_id ? null : byHandle())
     if (!grant) return { ok: false, code: 'mismatch', brandId: flow.brand }
-    return { ok: true, outcome: 'reconnected', accountIds: [ctx.db.tx(() => adopt(account, grant))], brandId: flow.brand }
+    // 같은 계정이 이미 자동 게시로 연결돼 있으면 둘이 되지 않게 멈춘다.
+    if (manual && ctx.db.get("SELECT 1 FROM accounts WHERE brand_id = ? AND network = ? AND external_id = ? AND id != ?", flow.brand, network, grant.externalId, account.id)) {
+      return { ok: false, code: 'duplicate', brandId: flow.brand }
+    }
+    return { ok: true, outcome: manual ? 'connected' : 'reconnected', accountIds: [ctx.db.tx(() => adopt(account, grant))], brandId: flow.brand }
   }
 
   // 같은 핸들의 데모 계정이나 다른 실제 계정이 있으면 하나도 붙이지 않는다(일부만 붙이면 헷갈린다).
+  // 같은 아이디의 직접 게시 계정이 있으면 새로 만들지 않고 자동 게시로 바꾼다.
   const plan = grants.map((grant) => {
     const same =
       ctx.db.get<AccountRow>("SELECT * FROM accounts WHERE brand_id = ? AND network = ? AND mode = 'live' AND external_id = ?", flow.brand, network, grant.externalId) ??
-      ctx.db.get<AccountRow>('SELECT * FROM accounts WHERE brand_id = ? AND network = ? AND handle = ?', flow.brand, network, grant.handle)
+      ctx.db.get<AccountRow>(
+        "SELECT * FROM accounts WHERE brand_id = ? AND network = ? AND (handle = ? OR (mode = 'manual' AND lower(handle) = lower(?)))",
+        flow.brand, network, grant.handle, grant.handle,
+      )
     return { grant, same }
   })
-  if (plan.some(({ grant, same }) => same && (same.mode !== 'live' || (same.external_id && same.external_id !== grant.externalId)))) {
+  if (plan.some(({ grant, same }) => same && (same.mode === 'demo' || (same.external_id && same.external_id !== grant.externalId)))) {
     return { ok: false, code: 'duplicate', brandId: flow.brand }
   }
   const ids = ctx.db.tx(() =>
@@ -319,7 +347,7 @@ function saveGrants(ctx: Ctx, provider: SocialProvider, flow: Flow, userName: st
       return id
     }),
   )
-  return { ok: true, outcome: plan.every(({ same }) => same) ? 'reconnected' : 'connected', accountIds: ids, brandId: flow.brand }
+  return { ok: true, outcome: plan.every(({ same }) => same?.mode === 'live') ? 'reconnected' : 'connected', accountIds: ids, brandId: flow.brand }
 }
 
 // ───────────── 토큰 쓰기와 갱신 ─────────────

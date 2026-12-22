@@ -69,7 +69,7 @@ export function DemoBadge() {
 
 export function ManualBadge() {
   return (
-    <span className="badge badge-manual" title="공식 글쓰기 API가 없어 올림은 글을 준비만 하고, 붙여넣기와 발행은 사용자가 직접 합니다.">
+    <span className="badge badge-manual" title="예약한 시간이 되면 글과 사진을 꺼내 직접 올리는 계정입니다.">
       직접 게시
     </span>
   )

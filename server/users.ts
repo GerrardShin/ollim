@@ -13,6 +13,7 @@ import { pruneBlueskySessions } from './bluesky-oauth.ts'
 import { AppError, logActivity } from './domain.ts'
 import type { AccountRow, Ctx } from './domain.ts'
 import { PRIVACY_VERSION } from './privacy.ts'
+import { TERMS_VERSION } from './terms.ts'
 import { revokeSocialAccounts } from './social-oauth.ts'
 import { MINUTE } from './time.ts'
 import type { AdminUser, Me, SignupInput, SignupSettings, SignupSettingsInput } from './types.ts'
@@ -133,6 +134,7 @@ export function completeSignup(ctx: Ctx, token: string | undefined, input: Signu
   const pending = pendingSignup(ctx, token)
   if (!pending) throw new AppError(410, '가입 시간이 지났습니다. 처음부터 다시 Google로 시작해 주세요.')
   if (!signupActive(ctx, googleEnabled)) throw new AppError(403, '지금은 새로 가입을 받지 않습니다.')
+  if (input.agree_terms !== true) throw new AppError(400, '이용약관에 동의해야 가입할 수 있습니다.')
   if (input.agree_privacy !== true) throw new AppError(400, '개인정보 수집·이용에 동의해야 가입할 수 있습니다.')
   if (input.agree_age !== true) throw new AppError(400, '만 14세 이상만 가입할 수 있습니다.')
   const name = input.name.trim()
@@ -143,15 +145,21 @@ export function completeSignup(ctx: Ctx, token: string | undefined, input: Signu
       throw new AppError(409, '이미 가입한 계정입니다. 로그인 화면에서 Google로 로그인해 주세요.')
     }
     const id = ctx.db.run(
-      `INSERT INTO users (email, name, pw_hash, created_at, google_sub, google_email, role, privacy_version, privacy_agreed_at, last_login_at)
-       VALUES (?, ?, '', ?, ?, ?, 'member', ?, ?, ?)`,
-      pending.email, name, now, pending.google_sub, pending.email, PRIVACY_VERSION, now, now,
+      `INSERT INTO users (email, name, pw_hash, created_at, google_sub, google_email, role, privacy_version, privacy_agreed_at, terms_version, terms_agreed_at, last_login_at)
+       VALUES (?, ?, '', ?, ?, ?, 'member', ?, ?, ?, ?, ?)`,
+      pending.email, name, now, pending.google_sub, pending.email, PRIVACY_VERSION, now, TERMS_VERSION, now, now,
     ).lastId
     ctx.db.run('DELETE FROM pending_signups WHERE google_sub = ?', pending.google_sub)
     return id
   })
-  logActivity(ctx, name, '가입', `개인정보처리방침 ${PRIVACY_VERSION} 동의`, null, userId)
+  logActivity(ctx, name, '가입', `이용약관 ${TERMS_VERSION}·개인정보처리방침 ${PRIVACY_VERSION} 동의`, null, userId)
   return userId
+}
+
+/** 이용약관이 생기기 전에 가입한 사용자가 약관에 동의한 것을 남긴다. */
+export function acceptTerms(ctx: Ctx, user: { id: number; name: string }) {
+  ctx.db.run('UPDATE users SET terms_version = ?, terms_agreed_at = ? WHERE id = ?', TERMS_VERSION, Date.now(), user.id)
+  logActivity(ctx, user.name, '이용약관 동의', TERMS_VERSION, null, user.id)
 }
 
 // ───────────── 사진·영상 용량 ─────────────

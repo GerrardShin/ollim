@@ -5,7 +5,7 @@ import {
   CalendarDays, ChartNoAxesColumn, ChevronsUpDown, FileText, Inbox, LayoutDashboard, Link2, LogOut, Menu, Monitor, Moon,
   Plug, Plus, Settings, Sparkles, Sun, Target, X,
 } from 'lucide-react'
-import { NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
+import { NavLink, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import type { AppState, Brand, InboxList } from '../server/types.ts'
 import { BrandContext, request, saveBrandId, savedBrandId, useApi, useBrand } from './lib.ts'
 import { applyTheme, savedTheme } from './theme.ts'
@@ -13,7 +13,7 @@ import type { Theme } from './theme.ts'
 import { ConfirmHost, Empty, Pending, Toasts } from './ui.tsx'
 import { AiPage } from './pages/Ai.tsx'
 import { AnalyticsPage } from './pages/Analytics.tsx'
-import { ChangePassword, FirstBrand, Login, Setup, SignUp } from './pages/Auth.tsx'
+import { AgreeTerms, ChangePassword, FirstBrand, Login, Setup, SignUp } from './pages/Auth.tsx'
 import { CompetitorsPage } from './pages/Competitors.tsx'
 import { ConnectionsPage } from './pages/Connections.tsx'
 import { DashboardPage } from './pages/Dashboard.tsx'
@@ -37,6 +37,8 @@ export function App() {
         state.pending_signup ? <SignUp state={state} /> : <Login state={state} />
       ) : state.user.must_change_password ? (
         <ChangePassword state={state} />
+      ) : state.user.needs_terms ? (
+        <AgreeTerms state={state} />
       ) : (
         <Shell key={state.user.id} state={state} />
       )}
@@ -158,6 +160,8 @@ function Layout() {
             <Route path="/connections" element={<ConnectionsPage />} />
             <Route path="/ai" element={<AiPage />} />
             <Route path="/settings" element={<SettingsPage />} />
+            {/* 소개 페이지의 '로그인'으로 들어와 로그인을 마친 뒤 */}
+            <Route path="/login" element={<Navigate to="/" replace />} />
             <Route path="*" element={<Empty title="없는 화면입니다" action={<NavLink className="btn" to="/">대시보드로</NavLink>} />} />
           </Routes>
         </div>

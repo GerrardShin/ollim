@@ -2,14 +2,14 @@ import { useState } from 'react'
 import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import {
-  AlertTriangle, ArrowRight, CalendarClock, CheckCircle2, CirclePause, Inbox, Lightbulb, Plug, RefreshCw, Sparkles,
+  AlertTriangle, ArrowRight, CalendarClock, CheckCircle2, CirclePause, Inbox, Info, Lightbulb, Plug, RefreshCw, Sparkles,
 } from 'lucide-react'
 import type {
   AccountOverview, AccountSummary, BrandOverview, Insight, InsightResult, NetworkPost, PlannedPost, Point,
 } from '../../server/types.ts'
 import { BarChart, ChartCard, Delta, SegmentBar, Sparkline, StatTile } from '../charts.tsx'
 import {
-  NETWORKS, accountColor, accountOf, compact, dayLabel, num, pct, qs, rangeLabel, relativeTime, request, shortDay, signed,
+  NETWORKS, accountColor, accountOf, compact, dayLabel, metricAccounts, num, pct, qs, rangeLabel, relativeTime, request, shortDay, signed,
   timeLabel, useApi, useBrand, useRange, zonedParts,
 } from '../lib.ts'
 import { toast } from '../toast.ts'
@@ -20,6 +20,8 @@ export function DashboardPage() {
   const { brand } = useBrand()
   const { range } = useRange()
   const hasAccounts = brand.accounts.length > 0
+  // 직접 게시 계정은 숫자를 모으지 않는다. 그런 계정뿐이면 0만 늘어놓지 않고 올릴 글만 보여 준다.
+  const hasMetrics = metricAccounts(brand).length > 0
   const overview = useApi<BrandOverview>(
     hasAccounts ? `/brands/${brand.id}/overview${qs({ from: range.from, to: range.to })}` : null,
   )
@@ -29,7 +31,7 @@ export function DashboardPage() {
     <>
       <PageHead
         title="대시보드"
-        sub={`${brand.name}의 모든 계정 성과를 한눈에 봅니다.`}
+        sub={hasAccounts && !hasMetrics ? '곧 올라갈 글과 직접 올릴 글을 봅니다.' : `${brand.name}의 모든 계정 성과를 한눈에 봅니다.`}
         actions={
           <Link className="btn btn-primary" to="/planner">
             <CalendarClock size={16} /> 게시물 계획하기
@@ -46,6 +48,20 @@ export function DashboardPage() {
             Instagram, X, Bluesky 같은 계정을 연결하면 팔로워·참여·게시물 성과가 이곳에 모입니다.
           </Empty>
         </section>
+      ) : !hasMetrics ? (
+        !data ? (
+          <Pending error={overview.error} retry={() => void overview.refetch()} />
+        ) : (
+          <>
+            <Upcoming posts={data.upcoming} />
+            <div className="notice" style={{ marginTop: 16 }}>
+              <Info size={16} />
+              <span>
+                팔로워와 반응 숫자는 자동 게시로 연결한 계정에서만 모읍니다. <Link to="/connections">계정 연결 보기</Link>
+              </span>
+            </div>
+          </>
+        )
       ) : (
         <>
           <div className="toolbar">
@@ -304,7 +320,7 @@ function Upcoming({ posts }: { posts: PlannedPost[] }) {
     <section className="card">
       <CardHead
         title="다가오는 예약"
-        sub={posts.some((post) => post.status === 'manual') ? '곧 올라갈 게시물과 네이버 블로그에 직접 발행할 글입니다' : '곧 올라갈 게시물입니다'}
+        sub={posts.some((post) => post.status === 'manual') ? '곧 올라갈 글과 직접 올릴 글입니다' : '곧 올라갈 게시물입니다'}
         action={
           <Link to="/planner" className="btn btn-ghost btn-sm">
             플래너 <ArrowRight size={14} />
@@ -316,7 +332,7 @@ function Upcoming({ posts }: { posts: PlannedPost[] }) {
       ) : (
         <div className="list">
           {posts.map((post) => (
-            <Link key={post.id} to="/planner" className="list-item dash-upcoming">
+            <Link key={post.id} to="/planner" state={{ open: post }} className="list-item dash-upcoming">
               <div className="dash-when">
                 {post.scheduled_at ? (
                   <>

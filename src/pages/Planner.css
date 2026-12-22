@@ -454,3 +454,62 @@
   justify-content: flex-end;
   gap: 2px;
 }
+
+/* 휴대폰에서는 글마다 한 덩이로 쌓는다: 시각과 상태, 글, 올릴 곳과 버튼 */
+@media (max-width: 640px) {
+  .pl-table,
+  .pl-table tbody {
+    display: block;
+  }
+
+  .pl-table thead {
+    display: none;
+  }
+
+  .pl-table tr {
+    display: grid;
+    grid-template: 'when state' auto 'text text' auto 'nets acts' auto / minmax(0, 1fr) auto;
+    gap: 8px 10px;
+    align-items: center;
+    padding: 14px 16px;
+  }
+
+  .pl-table tr + tr {
+    border-top: 1px solid var(--border);
+  }
+
+  .pl-table tbody tr td {
+    display: block;
+    padding: 0;
+    border: 0;
+    background: none;
+  }
+
+  .pl-table td:nth-child(1) {
+    grid-area: when;
+  }
+
+  .pl-table td:nth-child(2) {
+    grid-area: nets;
+  }
+
+  .pl-table td:nth-child(3) {
+    grid-area: text;
+  }
+
+  .pl-table td:nth-child(4) {
+    grid-area: state;
+  }
+
+  .pl-table td:nth-child(5) {
+    grid-area: acts;
+  }
+
+  .pl-when > div {
+    display: inline;
+  }
+
+  .pl-when > div + div {
+    margin-left: 6px;
+  }
+}

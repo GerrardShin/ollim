@@ -19,7 +19,7 @@ export function AnalyticsPage() {
   const { range } = useRange()
   const [params, setParams] = useSearchParams()
   const requested = Number(params.get('account'))
-  // 직접 게시 계정(네이버 블로그)은 지표가 없어 분석 대상에서 뺀다.
+  // 직접 게시 계정은 지표가 없어 분석 대상에서 뺀다.
   const measured = metricAccounts(brand)
   const account = measured.find((item) => item.id === requested) ?? measured[0]
   const accountId = account?.id ?? null
@@ -34,6 +34,7 @@ export function AnalyticsPage() {
   )
 
   if (!account) {
+    const manualOnly = brand.accounts.length > 0
     return (
       <>
         <PageHead title="분석" sub="계정 하나의 성과를 날짜·형식·시간대별로 자세히 살펴봅니다." />
@@ -41,9 +42,11 @@ export function AnalyticsPage() {
           <Empty
             icon={<Plug size={22} />}
             title="분석할 계정이 없습니다"
-            action={<Link className="btn btn-primary" to="/connections">계정 연결하기</Link>}
+            action={<Link className="btn btn-primary" to="/connections">{manualOnly ? '계정 연결 보기' : '계정 연결하기'}</Link>}
           >
-            계정을 연결하면 팔로워 추이, 게시물별 성과, 최적 게시 시간을 볼 수 있습니다.
+            {manualOnly
+              ? '직접 게시 계정은 올림이 그 SNS에 접속하지 않아 숫자를 가져오지 못합니다. 자동 게시로 연결한 계정이 있으면 볼 수 있습니다.'
+              : '계정을 연결하면 팔로워 추이, 게시물별 성과, 최적 게시 시간을 볼 수 있습니다.'}
           </Empty>
         </section>
       </>

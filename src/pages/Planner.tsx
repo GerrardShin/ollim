@@ -1,9 +1,9 @@
 // 플래너: 예약·초안·게시 결과를 달력(월·주)과 목록으로 본다.
 // 날짜 칸은 모두 브랜드 시간대 기준이다.
 
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { Link } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import {
   AlertTriangle, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, Clock, Copy, FileEdit, Hand, Loader2, Plug, Plus, Trash2, XCircle,
 } from 'lucide-react'
@@ -174,6 +174,15 @@ export function PlannerPage() {
     setViewState(next)
   }
 
+  // 대시보드의 '다가오는 예약'에서 누른 글을 바로 연다. 새로 고침하거나 뒤로 왔을 때 또 열리지 않게 넘겨받은 글은 지운다.
+  const navigate = useNavigate()
+  const handed = (useLocation().state as { open?: PlannedPost } | null)?.open
+  useEffect(() => {
+    if (!handed) return
+    setComposer({ post: handed, at: null })
+    navigate('/planner', { replace: true, state: null })
+  }, [handed, navigate])
+
   const span = view === 'week' ? weekSpan(cursor) : monthSpan(cursor)
   const listStatus = LIST_TABS.find((tab) => tab.id === listTab)?.status ?? ''
   const path =
@@ -183,7 +192,7 @@ export function PlannerPage() {
   const planned = useApi<PlannedPost[]>(path)
   // 날짜를 정하지 않은 초안은 달력에 놓을 수 없으므로 따로 센다.
   const drafts = useApi<PlannedPost[]>(view === 'list' ? null : `/brands/${brand.id}/planned?status=draft`)
-  // 직접 게시(네이버 블로그)를 기다리는 글은 사용자가 할 일이 남은 글이라 기간과 상관없이 따로 알린다.
+  // 직접 게시를 기다리는 글은 사용자가 할 일이 남은 글이라 기간과 상관없이 따로 알린다.
   const waiting = useApi<PlannedPost[]>(view === 'list' && listTab === 'manual' ? null : `/brands/${brand.id}/planned?status=manual`)
   const waitingCount = (waiting.data ?? []).filter((post) => matchesAccount(post, accountFilter)).length
 
@@ -306,7 +315,7 @@ export function PlannerPage() {
       {waitingCount > 0 && !(view === 'list' && listTab === 'manual') && (
         <div className="notice pl-undated pl-waiting" role="status">
           <Hand size={16} />
-          <span>네이버 블로그에 직접 발행할 글이 {waitingCount}개 있습니다.</span>
+          <span>직접 올릴 글이 {waitingCount}개 있습니다.</span>
           <button
             className="link-btn"
             onClick={() => {
@@ -625,7 +634,7 @@ function ListView({ posts, tab, timeZone, onOpen, onDuplicate, onRemove }: {
                     ) : null}
                     {post.targets.some((target) => target.status === 'manual') && (
                       <div className="tiny pl-manual-note">
-                        <Hand size={12} aria-hidden="true" /> 네이버 블로그에 직접 발행할 차례입니다. 눌러서 복사 화면을 여세요.
+                        <Hand size={12} aria-hidden="true" /> 직접 올릴 차례입니다. 눌러서 글과 사진을 꺼내세요.
                       </div>
                     )}
                   </td>
